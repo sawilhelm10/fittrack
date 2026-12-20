@@ -7,10 +7,11 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  collection, addDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
+  collection, addDoc, setDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
 import { starterLifts, starterKettlebell, perSide } from "./lifts.js";
+import { drawChart } from "./chart.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -36,7 +37,7 @@ onAuthStateChanged(auth, (user) => {
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
   if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
   if (user) { startSync(user.uid); startLiftSync(); }
-  else { workouts = []; $("sync-status").textContent = "signed out"; }
+  else { workouts = []; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
 
@@ -66,7 +67,7 @@ function startSync(uid) {
     workouts = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
     const loggedAt = (w) => w.createdAt?.toMillis() ?? 0;
     workouts.sort((a, b) => b.date.localeCompare(a.date) || loggedAt(b) - loggedAt(a));
-    render(uid, workouts);
+    render(uid);
     renderHistory();
     const s = $("sync-status");
     if (snap.metadata.hasPendingWrites) { s.textContent = "saving…"; s.className = "pill pending"; }
@@ -122,50 +123,220 @@ function renderExercises() {
   renderHistory();
 }
 
-// The latest logged entry for the exercise in the form, or undefined.
-function lastLift() {
-  const type = $("type").value;
-  const name = $("exercise").value.toLowerCase();
-  // workouts is newest first. Saved workouts hold several exercises; older entries hold just one.
-  const lifts = workouts.flatMap((w) => w.exercises ? w.exercises.map((x) => ({ ...x, date: w.date })).reverse() : [w]);
-  // Types are kept apart because some names, like Deadlift, are both a barbell and a kettlebell exercise.
-  return lifts.find((x) => x.type === type && exerciseOf(x)?.toLowerCase() === name && liftText(x));
+// ---------- Exercise data ----------
+// Lift and Kettlebell share the same fields and the timers.
+const isStrength = (type) => type === "Lift" || type === "Kettlebell";
+// Lifts logged before muscle groups existed kept their name in liftType.
+const exerciseOf = (x) => x.exercise ?? x.liftType;
+const isSide = (x) => x.perSide ?? !!perSide[x.type]?.includes(exerciseOf(x));
+
+// Every exercise has a list of sets, each { reps, weight }. Older ones stored one sets/reps/weight
+// for the whole exercise, so spell those out as a list too.
+function setsOf(x) {
+  if (x.setList) return x.setList;
+  if (!x.sets && !x.reps && !x.weight) return [];
+  return Array.from({ length: x.sets || 1 }, () => ({ reps: x.reps ?? null, weight: x.weight ?? null }));
 }
 
-const isPerSide = () => !!perSide[$("type").value]?.includes($("exercise").value);
+// Saved workouts hold several exercises; older strength entries are a single exercise themselves.
+function exercisesOf(w) {
+  if (w.exercises) return w.exercises;
+  return isStrength(w.type) && (exerciseOf(w) || setsOf(w).length) ? [w] : [];
+}
 
-// Shows the most recent sets/reps/weight for the chosen exercise, and the one rep max it implies.
+// A separate copy in the current format, safe to edit without touching the saved workout.
+function copyExercise(x) {
+  return {
+    type: x.type, exercise: exerciseOf(x) ?? "Unnamed lift", perSide: isSide(x), notes: x.notes ?? "",
+    setList: setsOf(x).map((s) => ({ ...s })),
+    ...(x.muscleGroup && { muscleGroup: x.muscleGroup })   // Firestore rejects undefined values
+  };
+}
+
+// Total weight moved: reps x weight for every set, counting both sides when the weight is per side.
+const totalWeight = (x) => setsOf(x).reduce((sum, s) => sum + (s.reps || 0) * (s.weight || 0), 0) * (isSide(x) ? 2 : 1);
+const workoutWeight = (items) => items.reduce((sum, x) => sum + totalWeight(x), 0);
+const pounds = (n) => `${Math.round(n).toLocaleString()} lb`;
+
+// Estimated one rep max from the best set; 0 if there's no weight to go on.
+const oneRepMax = (x) => Math.max(0, ...setsOf(x).map((s) => (s.reps ? (s.weight || 0) * (1 + s.reps / 30) : 0)));
+
+// "3 × 8 @ 135 lb", "8, 8, 6 @ 135 lb" or "8 @ 135, 6 @ 145 lb", depending on what changed between sets.
+function liftText(x) {
+  const sets = setsOf(x);
+  if (!sets.length) return "";
+  const same = (key) => sets.every((s) => s[key] === sets[0][key]);
+  const unit = ` lb${isSide(x) ? " per side" : ""}`;
+  if (!same("weight")) return sets.map((s) => (s.weight ? `${s.reps} @ ${s.weight}` : s.reps)).join(", ") + unit;
+  const reps = !sets[0].reps ? `${sets.length} sets`
+    : same("reps") ? `${sets.length} × ${sets[0].reps}` : sets.map((s) => s.reps).join(", ");
+  return sets[0].weight ? `${reps} @ ${sets[0].weight}${unit}` : reps;
+}
+
+// "Bench press · 3 × 8 @ 135 lb · 3,240 lb total"
+function exerciseLine(x) {
+  const total = totalWeight(x);
+  const line = [exerciseOf(x), liftText(x), total && `${pounds(total)} total`].filter(Boolean).join(" · ");
+  return x.notes ? `${line} — ${x.notes}` : line;
+}
+
+// ---------- Small page helpers ----------
+function make(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;   // textContent = no HTML injection
+  return el;
+}
+function makeButton(className, text, onclick, label) {
+  const button = make("button", className, text);
+  button.type = "button";
+  button.onclick = onclick;
+  if (label) button.setAttribute("aria-label", label);
+  return button;
+}
+function labelled(label, value) {
+  const div = make("div");
+  div.append(label, make("strong", "", value));
+  return div;
+}
+// Reads an optional number field: blank becomes null.
+function optionalNumber(id) {
+  const n = parseFloat($(id).value);
+  return Number.isFinite(n) ? n : null;
+}
+
+// ---------- History and progress ----------
+// Types are kept apart because some names, like Deadlift, are both a barbell and a kettlebell exercise.
+const isExercise = (x, type, name) =>
+  x.type === type && exerciseOf(x)?.toLowerCase() === name.toLowerCase() && setsOf(x).length > 0;
+
+// The latest logged entry for the exercise in the form, or undefined. workouts is newest first.
+function lastLift() {
+  const type = $("type").value, name = $("exercise").value;
+  for (const w of workouts) {
+    const match = exercisesOf(w).findLast((x) => isExercise(x, type, name));
+    if (match) return { ...match, date: w.date };
+  }
+}
+
+// One row per day the exercise was done, oldest first, with that day's bests.
+function progressOf(type, name) {
+  const days = new Map();
+  for (const w of [...workouts].reverse()) {
+    const lifts = exercisesOf(w).filter((x) => isExercise(x, type, name));
+    if (lifts.length) days.set(w.date, [...(days.get(w.date) ?? []), ...lifts]);
+  }
+  return [...days].map(([date, lifts]) => {
+    const sets = lifts.flatMap(setsOf);
+    return {
+      date,
+      oneRepMax: Math.max(...lifts.map(oneRepMax)),
+      weight: Math.max(...sets.map((s) => s.weight || 0)),
+      reps: Math.max(...sets.map((s) => s.reps || 0)),
+      text: lifts.map(liftText).join("; ")
+    };
+  });
+}
+// The earliest day that reached the highest value.
+const recordOf = (days, key) => days.reduce((best, d) => (d[key] > best[key] ? d : best));
+
 function renderHistory() {
   const box = $("history");
-  const side = isPerSide();
-  $("weight-label").textContent = side ? "Lbs per side" : "Lbs";
-  box.hidden = !$("exercise").value;
-  if (box.hidden) return;
+  const type = $("type").value, name = $("exercise").value;
+  box.hidden = !name;
+  if (!name) return;
   const last = lastLift();
   if (!last) { box.textContent = "No history for this exercise yet"; return; }
-  const line = (label, value) => {
-    const div = document.createElement("div");
-    const strong = document.createElement("strong");
-    strong.textContent = value;
-    div.append(label, strong);
-    return div;
-  };
-  box.replaceChildren(line(`Last time (${last.date}): `, liftText({ ...last, perSide: side })));
-  if (last.weight && last.reps) box.append(line("Estimated one rep max: ", `${Math.round(oneRepMax(last))} lb${side ? " per side" : ""}`));
+  const side = isSide(last) ? " per side" : "";
+  box.replaceChildren(labelled(`Last time (${last.date}): `, liftText(last)));
+  if (oneRepMax(last)) {
+    const best = recordOf(progressOf(type, name), "oneRepMax");
+    box.append(
+      labelled("Estimated one rep max: ", pounds(oneRepMax(last)) + side),
+      labelled(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
+    );
+  }
+  box.append(makeButton("link", "See progress", () => openProgress(type, name)));
 }
 
-const oneRepMax = (w) => w.weight * (1 + w.reps / 30);
-// Lifts logged before muscle groups existed kept their name in liftType.
-const exerciseOf = (w) => w.exercise ?? w.liftType;
+function openProgress(type, name) {
+  const days = progressOf(type, name);
+  if (!days.length) return;
+  const side = isSide({ type, exercise: name }) ? " per side" : "";
+  $("progress-title").textContent = type === "Kettlebell" ? `${name} (kettlebell)` : name;
+  const heaviest = recordOf(days, "weight"), strongest = recordOf(days, "oneRepMax"), most = recordOf(days, "reps");
+  $("progress-records").replaceChildren(...(heaviest.weight ? [
+    labelled(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side),
+    labelled(`Heaviest set (${heaviest.date}): `, `${heaviest.weight} lb${side}`)
+  ] : [labelled(`Most reps in a set (${most.date}): `, most.reps)]));
+  $("progress-days").replaceChildren(...[...days].reverse().map((d) => labelled(`${d.date}: `, d.text)));
+  $("progress").showModal();   // open first, so the chart can measure its width
+  // Days logged without a weight would drop the lines to zero, so leave them off the weight chart.
+  const points = heaviest.weight ? days.filter((d) => d.oneRepMax) : days;
+  if (points.length < 2) $("progress-chart").textContent = "Log this on another day to see a chart.";
+  else if (heaviest.weight) drawChart($("progress-chart"), points, [
+    { key: "oneRepMax", label: "One rep max", color: "#4169e1" },
+    { key: "weight", label: "Heaviest set", color: "#c2570c" }
+  ], " lb");
+  else drawChart($("progress-chart"), points, [{ key: "reps", label: "Most reps", color: "#4169e1" }], "");
+}
+$("progress-close").addEventListener("click", () => $("progress").close());
 
-$("muscle-group").addEventListener("change", renderExercises);
-$("exercise").addEventListener("change", () => {
-  $("weight").value = lastLift()?.weight ?? "";   // start from last time's weight
-  renderHistory();
-});
+// ---------- Set rows ----------
+// Draws one row per set, editing the sets array in place.
+function renderSets(box, sets, side, onChange) {
+  const inputs = { reps: [], weight: [] };
+  const redraw = () => { renderSets(box, sets, side, onChange); onChange?.(); };
 
-// Lift and Kettlebell share the sets/reps/weight fields and the timer.
-const isStrength = (type) => type === "Lift" || type === "Kettlebell";
+  const field = (i, key, label) => {
+    const input = make("input");
+    const isReps = key === "reps";
+    Object.assign(input, {
+      type: "number", min: isReps ? 1 : 0, step: isReps ? 1 : "any",
+      inputMode: isReps ? "numeric" : "decimal", required: isReps, value: sets[i][key] ?? ""
+    });
+    input.setAttribute("aria-label", `Set ${i + 1} ${label}`);
+    // Changing a set also changes the ones right below it that had the same value, so a new
+    // weight only needs typing once. Worked out on focus, before any digits change.
+    let followers = [];
+    input.onfocus = () => {
+      followers = [];
+      for (let j = i + 1; j < sets.length && sets[j][key] === sets[i][key]; j++) followers.push(j);
+    };
+    input.oninput = () => {
+      const n = parseFloat(input.value);
+      for (const j of [i, ...followers]) {
+        sets[j][key] = Number.isFinite(n) ? n : null;
+        if (j !== i) inputs[key][j].value = input.value;
+      }
+      onChange?.();
+    };
+    inputs[key].push(input);
+    return input;
+  };
+
+  const header = make("div", "set head");
+  header.append(make("span", "", "Set"), make("span", "", "Reps"), make("span", "", side ? "Lbs per side" : "Lbs"), make("span"));
+  box.replaceChildren(header, ...sets.map((_, i) => {
+    const row = make("div", "set");
+    const remove = makeButton("del", "✕", () => { sets.splice(i, 1); redraw(); }, `Remove set ${i + 1}`);
+    remove.style.visibility = sets.length > 1 ? "" : "hidden";
+    row.append(make("span", "", i + 1), field(i, "reps", "reps"), field(i, "weight", "pounds"), remove);
+    return row;
+  }), makeButton("link", "+ Add set", () => { sets.push({ ...(sets.at(-1) ?? { reps: 8, weight: null }) }); redraw(); }));
+}
+
+// The sets in the form: 3 sets of 8, starting from last time's weights.
+let formSets = [];
+function resetFormSets() {
+  const type = $("type").value, exercise = $("exercise").value;
+  const last = exercise ? setsOf(lastLift() ?? {}) : [];
+  formSets = [0, 1, 2].map((i) => ({ reps: 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
+  renderSets($("form-sets"), formSets, isSide({ type, exercise }));
+}
+
+$("muscle-group").addEventListener("change", () => { renderExercises(); resetFormSets(); });
+$("exercise").addEventListener("change", () => { resetFormSets(); renderHistory(); });
 
 // Strength and everything else use different fields. Disabling a group as well as hiding it means
 // a bad or missing value in a hidden field can't block the form from submitting.
@@ -175,10 +346,11 @@ function updateTypeFields() {
   $("cardio-fields").hidden = $("cardio-fields").disabled = strength;
   $("submit").textContent = strength ? "Add to workout" : "Log workout";
   renderExercises();
+  resetFormSets();
   updateTimer();
 }
 $("type").addEventListener("change", () => {
-  $("exercise").value = $("weight").value = "";   // a barbell weight shouldn't carry over to a kettlebell
+  $("exercise").value = "";   // a barbell weight shouldn't carry over to a kettlebell
   updateTypeFields();
 });
 
@@ -189,6 +361,12 @@ let timerTick = null;
 const timerKey = () => `workoutStart:${auth.currentUser?.uid}`;
 const timerStart = () => Number(localStorage.getItem(timerKey())) || null;
 
+function clockText(secs) {
+  const two = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
+  return h ? `${h}:${two(m)}:${two(secs % 60)}` : `${m}:${two(secs % 60)}`;
+}
+
 function updateTimer() {
   const start = timerStart();
   clearInterval(timerTick);
@@ -197,15 +375,11 @@ function updateTimer() {
   $("timer-discard").hidden = !start;
   $("timer").hidden = !start && !isStrength($("type").value);
   showElapsed();
-  renderBuffer();
+  renderWorkout();
 }
-
 function showElapsed() {
   const start = timerStart();
-  const secs = start ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0;
-  const two = (n) => String(n).padStart(2, "0");
-  const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60;
-  $("timer-clock").textContent = h ? `${h}:${two(m)}:${two(secs % 60)}` : `${m}:${two(secs % 60)}`;
+  $("timer-clock").textContent = clockText(start ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0);
 }
 
 $("timer-start").addEventListener("click", () => {
@@ -217,48 +391,132 @@ $("timer-discard").addEventListener("click", () => {
   localStorage.removeItem(timerKey());
   updateTimer();
 });
+
+// ---------- Rest timer ----------
+// A web app can't sound an alert while the phone is locked, so this keeps the screen on while resting.
+let restEnd = null, restTick = null, sound = null, screenLock = null;
+$("rest-length").value = localStorage.getItem("restLength") ?? "90";
+$("rest-length").addEventListener("change", () => {
+  localStorage.setItem("restLength", $("rest-length").value);
+  if (!restEnd) showRest();
+});
+$("rest-button").addEventListener("click", () => (restEnd ? stopRest() : startRest()));
+
+function startRest() {
+  restEnd = Date.now() + Number($("rest-length").value) * 1000;
+  clearInterval(restTick);
+  restTick = setInterval(showRest, 250);
+  // Browsers only allow sound that was set up during a tap, which this always is.
+  try { sound ??= new AudioContext(); sound.resume(); } catch { /* no sound available */ }
+  navigator.wakeLock?.request("screen").then((lock) => {
+    screenLock?.release();
+    screenLock = lock;
+    if (!restEnd) stopRest();
+  }, () => {});
+  showRest();
+}
+function stopRest() {
+  restEnd = null;
+  clearInterval(restTick);
+  screenLock?.release();
+  screenLock = null;
+  showRest();
+}
+function showRest() {
+  const left = restEnd && Math.ceil((restEnd - Date.now()) / 1000);
+  if (restEnd && left <= 0) {
+    if (left > -3) beep();   // stay quiet if it ran out while the app was in the background
+    stopRest();
+    $("rest-clock").textContent = "Done";
+    return;
+  }
+  $("rest-clock").textContent = clockText(restEnd ? left : Number($("rest-length").value));
+  $("rest-button").textContent = restEnd ? "Stop" : "Rest";
+}
+function beep() {
+  if (!sound) return;
+  for (const delay of [0, 0.3, 0.6]) {
+    const tone = sound.createOscillator();
+    tone.frequency.value = 880;
+    tone.connect(sound.destination);
+    tone.start(sound.currentTime + delay);
+    tone.stop(sound.currentTime + delay + 0.15);
+  }
+}
+
 // ---------- Current workout (the buffer) ----------
 // Exercises wait here until the whole workout is saved as one entry. Like the timer, it's kept on
 // this device, so closing the app mid-workout doesn't lose anything.
+// Editing a saved workout uses the same card, but leaves the buffer alone until you're done.
+let editing = null;     // { workout, items }, where items is null for runs, rides and so on
+let openItem = null;    // which exercise in the card has its sets showing
 const bufferKey = () => `workoutBuffer:${auth.currentUser?.uid}`;
-const getBuffer = () => JSON.parse(localStorage.getItem(bufferKey()) ?? "[]");
-function setBuffer(items) {
-  if (items.length) localStorage.setItem(bufferKey(), JSON.stringify(items));
+const getBuffer = () => JSON.parse(localStorage.getItem(bufferKey()) ?? "[]").map(copyExercise);
+const getItems = () => (editing ? editing.items ?? [] : getBuffer());
+
+function storeItems(items) {
+  if (editing) editing.items = items;
+  else if (items.length) localStorage.setItem(bufferKey(), JSON.stringify(items));
   else localStorage.removeItem(bufferKey());
-  renderBuffer();
+}
+function setItems(items) {
+  openItem = null;
+  storeItems(items);
+  renderWorkout();
 }
 
-// Total weight moved: sets x reps x weight, counting both sides when the weight is per side.
-const totalWeight = (x) => (x.sets || 0) * (x.reps || 0) * (x.weight || 0) * (x.perSide ? 2 : 1);
-const workoutWeight = (items) => items.reduce((sum, x) => sum + totalWeight(x), 0);
-const pounds = (n) => `${Math.round(n).toLocaleString()} lb`;
-
-// "Bench press · 3 × 8 @ 135 lb · 3,240 lb total"
-function exerciseLine(x) {
-  const total = totalWeight(x);
-  const line = [x.exercise, liftText(x), total && `${pounds(total)} total`].filter(Boolean).join(" · ");
-  return x.notes ? `${line} — ${x.notes}` : line;
-}
-
-function renderBuffer() {
-  const items = getBuffer();
-  $("workout").hidden = !items.length && !timerStart();
+function renderWorkout() {
+  const items = getItems();
+  const cardio = !!editing && !editing.items;
+  $("workout").hidden = !editing && !items.length && !timerStart();
+  $("workout-title").textContent = editing ? "Edit saved workout" : "Current workout";
+  $("edit-fields").hidden = $("edit-cancel").hidden = !editing;
+  $("edit-miles-label").hidden = !cardio;
+  $("workout-form").hidden = cardio;
+  $("workout-items").hidden = $("workout-total").hidden = cardio;
+  $("finish").textContent = editing ? "Save changes" : "Finish and save workout";
+  const showTotal = () => $("workout-total").replaceChildren(labelled("Total weight ", pounds(workoutWeight(items))));
+  showTotal();
   $("workout-items").replaceChildren(...items.map((x, i) => {
-    const li = document.createElement("li");
-    const text = document.createElement("div");
-    text.className = "main";
-    text.textContent = exerciseLine(x);
-    li.append(text, deleteButton(`Remove ${x.exercise}`, () => setBuffer(getBuffer().filter((_, j) => j !== i))));
+    const li = make("li");
+    const text = make("div", "main", exerciseLine(x));
+    const open = openItem === i;
+    li.append(
+      text,
+      makeButton("link", open ? "Done" : "Edit", () => { openItem = open ? null : i; renderWorkout(); }, `${open ? "Finish editing" : "Edit"} ${x.exercise}`),
+      makeButton("del", "✕", () => setItems(items.filter((_, j) => j !== i)), `Remove ${x.exercise}`)
+    );
+    if (open) {
+      const box = make("div", "sets");
+      renderSets(box, x.setList, x.perSide, () => { storeItems(items); text.textContent = exerciseLine(x); showTotal(); });
+      li.append(box);
+    }
     return li;
   }));
-  $("workout-total").textContent = pounds(workoutWeight(items));
 }
+
+// Checks sets edited inside the card, which the form's own checks don't cover.
+function setsAreValid(items) {
+  const bad = items.findIndex((x) => x.setList.some((s) => !(s.reps >= 1) || s.weight < 0));
+  if (bad < 0) return true;
+  openItem = bad;
+  renderWorkout();
+  alert(`Check the sets for ${items[bad].exercise}: each one needs at least 1 rep, and weight can't be negative.`);
+  return false;
+}
+const workoutType = (items, fallback) => [...new Set(items.map((x) => x.type))].join(" + ") || fallback;
+const notAdded = () => {
+  const name = isStrength($("type").value) && $("exercise").value;
+  return name ? `\n\n${name} is still in the form and hasn't been added.` : "";
+};
 
 $("finish").addEventListener("click", () => {
   const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  if (editing) { saveEdit(uid); return; }
   const items = getBuffer();
   const start = timerStart();
-  if (!uid || (!items.length && !start)) return;
+  if ((!items.length && !start) || !setsAreValid(items)) return;
   const duration = start ? Math.max(1, Math.round((Date.now() - start) / 60000)) : null;
   // A timed workout that runs past midnight belongs to the day it started, unless another date was picked.
   const date = start && $("date").value === today() ? localDate(new Date(start)) : $("date").value || today();
@@ -267,25 +525,70 @@ $("finish").addEventListener("click", () => {
     duration && `${duration} min`,
     `${pounds(workoutWeight(items))} total`
   ].filter(Boolean).join(", ");
-  const unsaved = $("exercise").value;
-  if (!confirm(`Save this workout for ${date}?\n${details}`
-    + (unsaved ? `\n\n${unsaved} is still in the form and hasn't been added.` : ""))) return;
+  if (!confirm(`Save this workout for ${date}?\n${details}${notAdded()}`)) return;
   const formType = $("type").value;
-  const type = [...new Set(items.map((x) => x.type))].join(" + ") || (isStrength(formType) ? formType : "Lift");
-  saveWorkout(uid, { type, date, duration, exercises: items, notes: "" });
+  saveWorkout(uid, {
+    type: workoutType(items, isStrength(formType) ? formType : "Lift"), date, duration, exercises: items, notes: ""
+  });
   localStorage.removeItem(timerKey());
-  setBuffer([]);
+  setItems([]);
+  stopRest();
   $("date").value = today();
   updateTimer();
 });
 
-// ---------- Logging ----------
-// Reads an optional number field: blank becomes null.
-function optionalNumber(id) {
-  const n = parseFloat($(id).value);
-  return Number.isFinite(n) ? n : null;
+// ---------- Repeat and edit saved workouts ----------
+function repeatWorkout(w) {
+  if (editing) { alert("Save or cancel your edits first."); return; }
+  const current = getBuffer();
+  // Last time's notes were about that day, so they're left behind.
+  const items = exercisesOf(w).filter((x) => exerciseOf(x)).map((x) => ({ ...copyExercise(x), notes: "" }));
+  if (current.length && !confirm(`Add these to the ${current.length} already in your current workout?`)) return;
+  setItems([...current, ...items]);
+  $("workout").scrollIntoView({ behavior: "smooth" });
 }
 
+function startEdit(w) {
+  if (editing && !confirm("Drop the edits you haven't saved?")) return;
+  const strength = !!w.exercises || isStrength(w.type);
+  // An older entry's note belongs to the whole entry, so don't repeat it on the exercise.
+  const items = exercisesOf(w).map((x) => ({ ...copyExercise(x), ...(!w.exercises && { notes: "" }) }));
+  editing = { workout: w, items: strength ? items : null };
+  openItem = null;
+  $("edit-date").value = w.date;
+  $("edit-minutes").value = w.duration ?? "";
+  $("edit-miles").value = w.distance ?? "";
+  $("edit-notes").value = w.notes ?? "";
+  renderWorkout();
+  $("workout").scrollIntoView({ behavior: "smooth" });
+}
+function stopEdit() {
+  editing = null;
+  openItem = null;
+  renderWorkout();
+}
+$("edit-cancel").addEventListener("click", stopEdit);
+
+function saveEdit(uid) {
+  const { workout, items } = editing;
+  const date = $("edit-date").value;
+  const duration = optionalNumber("edit-minutes"), distance = optionalNumber("edit-miles");
+  if (!date) { alert("Pick a date."); return; }
+  if (duration === null ? !items : duration < 1) { alert("Minutes must be at least 1."); return; }
+  if (distance < 0) { alert("Miles can't be negative."); return; }
+  if (items && !items.length && !duration) { alert("There's nothing left in this workout. Delete it instead."); return; }
+  if (items && !setsAreValid(items)) return;
+  if (items && notAdded() && !confirm(`Save your changes?${notAdded()}`)) return;
+  const entry = { type: workout.type, date, duration, notes: $("edit-notes").value.trim() };
+  if (items) Object.assign(entry, { type: workoutType(items, workout.type), exercises: items });
+  else entry.distance = distance;
+  // Replaces the whole entry but keeps when it was first logged. Not awaited, for the same reason as saveWorkout.
+  setDoc(doc(db, "users", uid, "workouts", workout.id), { ...entry, createdAt: workout.createdAt ?? serverTimestamp() })
+    .catch((err) => alert("Save failed: " + err.message));
+  stopEdit();
+}
+
+// ---------- Logging ----------
 $("workout-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const uid = auth.currentUser?.uid;
@@ -293,21 +596,15 @@ $("workout-form").addEventListener("submit", (e) => {
   const type = $("type").value;
   const notes = $("notes").value.trim();
   if (isStrength(type)) {
-    const item = {
-      type,
-      exercise: $("exercise").value,
-      sets: optionalNumber("sets"),
-      reps: optionalNumber("reps"),
-      weight: optionalNumber("weight"),          // blank for bodyweight exercises
-      perSide: isPerSide(),
-      notes
-    };
+    const exercise = $("exercise").value;
+    const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: formSets };
     if (type === "Lift") item.muscleGroup = $("muscle-group").value;
-    setBuffer([...getBuffer(), item]);
+    setItems([...getItems(), item]);
     // Ready for the next exercise, keeping the type, date and muscle group.
-    for (const id of ["exercise", "weight", "notes"]) $(id).value = "";
-    for (const id of ["sets", "reps"]) $(id).value = $(id).defaultValue;
+    $("exercise").value = $("notes").value = "";
+    resetFormSets();
     renderHistory();
+    if (!editing) startRest();
     return;
   }
   saveWorkout(uid, {
@@ -328,62 +625,49 @@ function saveWorkout(uid, entry) {
     .catch((err) => alert("Save failed: " + err.message));
 }
 
-// "3 × 10 @ 135 lb", leaving out whatever wasn't filled in. Older workouts have none of these.
-function liftText(w) {
-  const parts = [];
-  if (w.sets && w.reps) parts.push(`${w.sets} × ${w.reps}`);
-  else if (w.sets) parts.push(`${w.sets} sets`);
-  else if (w.reps) parts.push(`${w.reps} reps`);
-  if (w.weight) parts.push(`${parts.length ? "@ " : ""}${w.weight} lb${w.perSide ? " per side" : ""}`);
-  return parts.join(" ");
-}
+// ---------- Saved workouts ----------
+const PAGE = 10;
+let shown = PAGE;
+$("more").addEventListener("click", () => { shown += PAGE; render(auth.currentUser?.uid); });
 
-function deleteButton(label, onclick) {
-  const del = document.createElement("button");
-  del.type = "button";
-  del.className = "del";
-  del.textContent = "✕";
-  del.setAttribute("aria-label", label);
-  del.onclick = onclick;
-  return del;
-}
-
-function render(uid, workouts) {
-  const list = $("list");
-  list.replaceChildren();
-  for (const w of workouts) {
-    const li = document.createElement("li");
-    const main = document.createElement("div");
-    main.className = "main";
-    const title = document.createElement("div");
-    const total = workoutWeight(w.exercises ?? []);
-    title.textContent = [
+function render(uid) {
+  $("list").replaceChildren(...workouts.slice(0, shown).map((w) => {
+    const li = make("li");
+    const main = make("div", "main");
+    const exercises = exercisesOf(w);
+    const total = workoutWeight(exercises);
+    const title = [
       w.session || w.exercises ? `${w.type} workout` : w.type,
       exerciseOf(w),
       w.duration && `${w.duration} min`,
       w.distance && `${w.distance} mi`,
-      liftText(w),
+      !w.exercises && liftText(w),
       total && `${pounds(total)} total`
     ].filter(Boolean).join(" · ");
-    const details = (w.exercises ?? []).map((x) => {
-      const div = document.createElement("div");
-      div.className = "detail";
-      div.textContent = exerciseLine(x);
-      return div;
-    });
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    meta.textContent = w.notes ? `${w.date} — ${w.notes}` : w.date;   // textContent = no HTML injection
-    main.append(title, ...details, meta);
-    li.append(main, deleteButton("Delete workout", () => {
-      if (confirm("Delete this workout?")) deleteDoc(doc(db, "users", uid, "workouts", w.id));
-    }));
-    list.append(li);
-  }
-  renderSummary(workouts);
+    main.append(make("div", "", title));
+    // Tap an exercise to see its progress.
+    for (const x of w.exercises ?? []) {
+      main.append(makeButton("detail", exerciseLine(x), () => openProgress(x.type, exerciseOf(x))));
+    }
+    main.append(make("div", "meta", w.notes ? `${w.date} — ${w.notes}` : w.date));
+    const actions = make("div", "actions");
+    if (exercises.some((x) => exerciseOf(x))) actions.append(makeButton("link", "Do this again", () => repeatWorkout(w)));
+    actions.append(makeButton("link", "Edit", () => startEdit(w)));
+    main.append(actions);
+    li.append(main, makeButton("del", "✕", () => {
+      if (!confirm("Delete this workout?")) return;
+      if (editing?.workout.id === w.id) stopEdit();
+      deleteDoc(doc(db, "users", uid, "workouts", w.id));
+    }, "Delete workout"));
+    return li;
+  }));
+  const older = workouts.length - shown;
+  $("more").hidden = older <= 0;
+  $("more").textContent = `Show more (${older} older)`;
+  renderSummary();
 }
 
-function renderSummary(workouts) {
+function renderSummary() {
   const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
   const recent = workouts.filter((w) => w.date >= weekAgo);
   const mins = recent.reduce((a, w) => a + (w.duration || 0), 0);
@@ -394,11 +678,10 @@ function renderSummary(workouts) {
   for (const date of new Set(strength.map((w) => w.date))) {
     count += Math.max(1, strength.filter((w) => w.date === date && (w.session || w.exercises)).length);
   }
-  $("summary").innerHTML = "";
-  $("summary").append(`Last 7 days: `);
-  const b = document.createElement("strong");
-  b.textContent = `${count} workout${count === 1 ? "" : "s"} · ${mins} min · ${miles.toFixed(1)} mi`;
-  $("summary").append(b);
+  $("summary").replaceChildren(labelled("Last 7 days: ", [
+    `${count} workout${count === 1 ? "" : "s"}`, `${mins} min`, `${miles.toFixed(1)} mi`,
+    `${pounds(workoutWeight(recent.flatMap(exercisesOf)))} lifted`
+  ].join(" · ")));
 }
 
 function localDate(d) {
@@ -407,6 +690,7 @@ function localDate(d) {
 function today() { return localDate(new Date()); }
 $("date").value = today();
 updateTypeFields();
+showRest();
 
 // iOS often resumes the app instead of relaunching it, so move the date on if it was left at an earlier "today".
 let openedOn = today();

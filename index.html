@@ -32,9 +32,19 @@
 
   <main id="app-view" hidden>
     <div id="timer" class="card">
-      <span>Workout time <strong id="timer-clock">0:00</strong></span>
-      <button type="button" id="timer-discard" class="link" hidden>Discard</button>
-      <button type="button" id="timer-start">Start</button>
+      <div class="timer-row">
+        <span>Workout time <strong id="timer-clock">0:00</strong></span>
+        <button type="button" id="timer-discard" class="link" hidden>Discard</button>
+        <button type="button" id="timer-start">Start</button>
+      </div>
+      <div class="timer-row">
+        <span>Rest <strong id="rest-clock"></strong></span>
+        <select id="rest-length" aria-label="Rest length">
+          <option value="60">1 min</option><option value="90">1½ min</option><option value="120">2 min</option>
+          <option value="180">3 min</option><option value="300">5 min</option>
+        </select>
+        <button type="button" id="rest-button">Rest</button>
+      </div>
     </div>
 
     <form id="workout-form">
@@ -53,11 +63,7 @@
           <option value="">Exercise</option>
         </select>
         <div id="history" class="card" aria-live="polite" hidden></div>
-        <div class="row">
-          <label>Sets <input type="number" id="sets" value="3" min="1" inputmode="numeric" required></label>
-          <label>Reps <input type="number" id="reps" value="8" min="1" inputmode="numeric" required></label>
-          <label><span id="weight-label">Lbs</span> <input type="number" id="weight" step="any" min="0" inputmode="decimal"></label>
-        </div>
+        <div id="form-sets" class="sets"></div>
       </fieldset>
       <fieldset id="cardio-fields" class="row" hidden disabled>
         <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
@@ -69,14 +75,33 @@
 
     <!-- The buffer: exercises wait here until the whole workout is saved -->
     <section id="workout" class="card" hidden>
-      <h2>Current workout</h2>
+      <h2 id="workout-title">Current workout</h2>
+      <!-- Only shown while editing a saved workout -->
+      <div id="edit-fields" hidden>
+        <div class="row">
+          <label>Date <input type="date" id="edit-date"></label>
+          <label>Minutes <input type="number" id="edit-minutes" min="1" inputmode="numeric"></label>
+          <label id="edit-miles-label">Miles <input type="number" id="edit-miles" step="0.01" min="0" inputmode="decimal"></label>
+        </div>
+        <label>Notes <input id="edit-notes"></label>
+      </div>
       <ul id="workout-items"></ul>
-      <p>Total weight <strong id="workout-total"></strong></p>
+      <div id="workout-total"></div>
       <button type="button" id="finish">Finish and save workout</button>
+      <button type="button" id="edit-cancel" class="secondary" hidden>Cancel</button>
     </section>
 
     <div id="summary" class="card"></div>
     <ul id="list"></ul>
+    <button type="button" id="more" class="secondary" hidden></button>
+
+    <dialog id="progress" aria-labelledby="progress-title">
+      <h2 id="progress-title"></h2>
+      <div id="progress-records"></div>
+      <div id="progress-chart"></div>
+      <details><summary>Every session</summary><div id="progress-days"></div></details>
+      <button type="button" id="progress-close">Close</button>
+    </dialog>
   </main>
 
   <script type="module" src="app.js"></script>
