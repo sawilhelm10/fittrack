@@ -4,17 +4,10 @@
 1. console.firebase.google.com → **Add project** (Analytics is optional; you can turn it off).
 2. **Build → Authentication → Get started → Email/Password → Enable.**
 3. **Build → Firestore Database → Create database** → production mode → pick a US region (e.g. `us-east4`).
-4. Firestore → **Rules** tab, paste this and Publish:
-   ```
-   rules_version = '2';
-   service cloud.firestore {
-     match /databases/{database}/documents {
-       match /users/{uid}/{document=**} {
-         allow read, write: if request.auth != null && request.auth.uid == uid;
-       }
-     }
-   }
-   ```
+4. Firestore → **Rules** tab: replace everything there with the contents of `firestore.rules` and Publish.
+   (That file is the reference copy. Pushing to GitHub does not update the live rules.)
+   Then, in the **Data** tab, create the shared lift list: collection `shared`, document ID `lifts`,
+   field `names` of type *array*, with one *string* per lift.
 5. Project settings (gear) → **Your apps → Web (</>)** → register → copy the config values into `config.js`.
 6. Authentication → Settings → **Authorized domains** → add `YOURNAME.github.io`.
 

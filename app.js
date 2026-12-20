@@ -22,6 +22,7 @@ const db = initializeFirestore(app, {
 
 const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
+let unsubscribeLifts = null;
 
 // ---------- Auth ----------
 onAuthStateChanged(auth, (user) => {
@@ -29,7 +30,8 @@ onAuthStateChanged(auth, (user) => {
   $("app-view").hidden = !user;
   $("signout").hidden = !user;
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
-  if (user) startSync(user.uid);
+  if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
+  if (user) { startSync(user.uid); startLiftSync(); }
   else $("sync-status").textContent = "signed out";
 });
 
@@ -65,6 +67,24 @@ function startSync(uid) {
     $("sync-status").textContent = "error";
     console.error(err);
   });
+}
+
+// The lift names live in one document shared by every user: shared/lifts, with a "names" array.
+// It's edited in the Firebase console; the security rules make it read-only from the app.
+function startLiftSync() {
+  unsubscribeLifts = onSnapshot(doc(db, "shared", "lifts"), (snap) => {
+    const names = snap.data()?.names;
+    renderLiftOptions(Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.trim()) : []);
+  }, (err) => console.error("Couldn't load the lift list:", err));
+}
+
+function renderLiftOptions(names) {
+  const select = $("lift-type");
+  const picked = select.value;
+  const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  select.replaceChildren(select.options[0], ...sorted.map((n) => new Option(n, n)));
+  // Keep the current choice if the list updates while the form is being filled in.
+  select.value = names.includes(picked) ? picked : "";
 }
 
 // Lift type/sets/reps/weight only apply to lifts, and miles only to everything else. Disabling the inputs as well as hiding them means
