@@ -31,6 +31,13 @@
   </section>
 
   <main id="app-view" hidden>
+    <div id="timer" class="card">
+      <span>Workout time <strong id="timer-clock">0:00</strong></span>
+      <button type="button" id="timer-discard" class="link" hidden>Discard</button>
+      <button type="button" id="timer-start">Start</button>
+      <button type="button" id="timer-finish" hidden>Finish</button>
+    </div>
+
     <form id="workout-form">
       <div class="row">
         <select id="type">
@@ -38,19 +45,25 @@
         </select>
         <input type="date" id="date" required>
       </div>
-      <div class="row">
+      <!-- app.js shows one of these two groups, depending on the type -->
+      <fieldset id="lift-fields">
+        <select id="muscle-group" aria-label="Muscle Group" required>
+          <option value="">Muscle Group</option>
+        </select>
+        <select id="exercise" aria-label="Exercise" required hidden>
+          <option value="">Exercise</option>
+        </select>
+        <div id="history" class="card" aria-live="polite" hidden></div>
+        <div class="row">
+          <input type="number" id="sets" placeholder="Sets" aria-label="Sets" min="1" inputmode="numeric" required>
+          <input type="number" id="reps" placeholder="Reps" aria-label="Reps per set" min="1" inputmode="numeric" required>
+          <input type="number" id="weight" placeholder="Lbs" aria-label="Weight in pounds" step="any" min="0" inputmode="decimal">
+        </div>
+      </fieldset>
+      <fieldset id="cardio-fields" class="row" hidden disabled>
         <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
         <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
-      </div>
-      <select id="lift-type" aria-label="Type of lift" hidden>
-        <option value="">Type of lift</option>
-        <!-- app.js fills in the rest from shared/lifts in Firestore -->
-      </select>
-      <div class="row" id="lift-fields" hidden>
-        <input type="number" id="sets" placeholder="Sets" aria-label="Sets" min="1" inputmode="numeric">
-        <input type="number" id="reps" placeholder="Reps" aria-label="Reps per set" min="1" inputmode="numeric">
-        <input type="number" id="weight" placeholder="Lbs" aria-label="Weight in pounds" step="any" min="0" inputmode="decimal">
-      </div>
+      </fieldset>
       <input id="notes" placeholder="Notes (optional)">
       <button type="submit">Log workout</button>
     </form>

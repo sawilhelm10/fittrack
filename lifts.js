@@ -1,0 +1,39 @@
+// The starter exercise list: muscle group -> exercises. The app uses this until shared/lifts in
+// Firestore has a "groups" map of the same shape, and from then on uses that one instead.
+// Keep exercise names stable: each lift's history is looked up by name.
+export const starterLifts = {
+  "Chest": [
+    "Bench press", "Incline bench press", "Decline bench press", "Dumbbell bench press",
+    "Incline dumbbell press", "Machine chest press", "Dumbbell fly", "Cable fly", "Pec deck", "Chest dip", "Push-up"
+  ],
+  "Back": [
+    "Deadlift", "Barbell row", "Dumbbell row", "T-bar row", "Seated cable row", "Chest-supported row",
+    "Lat pulldown", "Pull-up", "Chin-up", "Straight-arm pulldown", "Back extension"
+  ],
+  "Shoulders": [
+    "Overhead press", "Dumbbell shoulder press", "Arnold press", "Machine shoulder press", "Lateral raise",
+    "Cable lateral raise", "Front raise", "Rear delt fly", "Face pull", "Upright row", "Shrug"
+  ],
+  "Biceps": [
+    "Barbell curl", "EZ-bar curl", "Dumbbell curl", "Hammer curl", "Incline dumbbell curl",
+    "Preacher curl", "Concentration curl", "Cable curl"
+  ],
+  "Triceps": [
+    "Close-grip bench press", "Triceps pushdown", "Rope pushdown", "Skull crusher",
+    "Overhead triceps extension", "Triceps dip", "Triceps kickback"
+  ],
+  "Quads": [
+    "Squat", "Front squat", "Goblet squat", "Hack squat", "Leg press", "Leg extension",
+    "Lunge", "Bulgarian split squat", "Step-up"
+  ],
+  "Hamstrings": [
+    "Romanian deadlift", "Stiff-leg deadlift", "Lying leg curl", "Seated leg curl", "Good morning", "Nordic curl"
+  ],
+  "Glutes": [
+    "Hip thrust", "Glute bridge", "Sumo deadlift", "Cable kickback", "Cable pull-through", "Hip abduction"
+  ],
+  "Calves": ["Standing calf raise", "Seated calf raise", "Leg press calf raise"],
+  "Core": [
+    "Cable crunch", "Weighted sit-up", "Hanging leg raise", "Ab wheel rollout", "Russian twist", "Cable woodchop"
+  ]
+};

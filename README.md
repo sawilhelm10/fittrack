@@ -6,8 +6,9 @@
 3. **Build → Firestore Database → Create database** → production mode → pick a US region (e.g. `us-east4`).
 4. Firestore → **Rules** tab: replace everything there with the contents of `firestore.rules` and Publish.
    (That file is the reference copy. Pushing to GitHub does not update the live rules.)
-   Then, in the **Data** tab, create the shared lift list: collection `shared`, document ID `lifts`,
-   field `names` of type *array*, with one *string* per lift.
+   The exercise menus work straight away from the starter list in `lifts.js`. To manage the list in
+   Firestore instead, create collection `shared`, document ID `lifts`, with a field `groups` of type
+   *map*: one *array* of *strings* per muscle group. It then replaces the starter list for everyone.
 5. Project settings (gear) → **Your apps → Web (</>)** → register → copy the config values into `config.js`.
 6. Authentication → Settings → **Authorized domains** → add `YOURNAME.github.io`.
 
