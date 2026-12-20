@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>FitTrack</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0b1d2e">
+  <!-- iOS-specific: full-screen launch, status bar style, home screen name/icon -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FitTrack">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>FitTrack</h1>
+    <span id="sync-status" class="pill">—</span>
+    <button id="signout" class="link" hidden>Sign out</button>
+  </header>
+
+  <section id="auth-view" hidden>
+    <form id="auth-form">
+      <input type="email" id="email" placeholder="Email" required autocomplete="email">
+      <input type="password" id="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+      <button type="submit">Sign in</button>
+      <button type="button" id="signup" class="secondary">Create account</button>
+      <p id="auth-error" class="error"></p>
+    </form>
+  </section>
+
+  <main id="app-view" hidden>
+    <form id="workout-form">
+      <div class="row">
+        <select id="type">
+          <option>Run</option><option>Lift</option><option>Bike</option><option>Swim</option><option>Other</option>
+        </select>
+        <input type="date" id="date" required>
+      </div>
+      <div class="row">
+        <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
+        <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
+      </div>
+      <input id="notes" placeholder="Notes (optional)">
+      <button type="submit">Log workout</button>
+    </form>
+
+    <div id="summary" class="card"></div>
+    <ul id="list"></ul>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
