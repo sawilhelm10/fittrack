@@ -67,24 +67,55 @@ function startSync(uid) {
   });
 }
 
+// Sets/reps/weight only apply to lifts, and miles only to everything else. Disabling the inputs as well as hiding them means
+// a bad value left in a hidden field can't block the form from submitting.
+function updateLiftFields() {
+  const isLift = $("type").value === "Lift";
+  $("lift-fields").hidden = !isLift;
+  for (const id of ["sets", "reps", "weight"]) $(id).disabled = !isLift;
+  $("distance").hidden = $("distance").disabled = isLift;
+}
+$("type").addEventListener("change", updateLiftFields);
+updateLiftFields();
+
+// Reads an optional number field: blank becomes null.
+function optionalNumber(id) {
+  const n = parseFloat($(id).value);
+  return Number.isFinite(n) ? n : null;
+}
+
 $("workout-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const uid = auth.currentUser?.uid;
   if (!uid) return;
-  const distance = parseFloat($("distance").value);
+  const isLift = $("type").value === "Lift";
   // Deliberately NOT awaited: addDoc's promise only resolves once the server confirms,
   // which never happens while offline. The local write shows up in the list immediately anyway.
   addDoc(workoutsRef(uid), {
     type: $("type").value,
     date: $("date").value,                       // "YYYY-MM-DD" sorts correctly as a string
     duration: parseInt($("duration").value, 10),
-    distance: Number.isFinite(distance) ? distance : null,
+    distance: isLift ? null : optionalNumber("distance"),
+    sets: isLift ? optionalNumber("sets") : null,
+    reps: isLift ? optionalNumber("reps") : null,
+    weight: isLift ? optionalNumber("weight") : null,
     notes: $("notes").value.trim(),
     createdAt: serverTimestamp()
   }).catch((err) => alert("Save failed: " + err.message));
   e.target.reset();
   $("date").value = today();
+  updateLiftFields();                            // reset put the type back to Run
 });
+
+// "3 × 10 @ 135 lb", leaving out whatever wasn't filled in. Older workouts have none of these.
+function liftText(w) {
+  const parts = [];
+  if (w.sets && w.reps) parts.push(`${w.sets} × ${w.reps}`);
+  else if (w.sets) parts.push(`${w.sets} sets`);
+  else if (w.reps) parts.push(`${w.reps} reps`);
+  if (w.weight) parts.push(`${parts.length ? "@ " : ""}${w.weight} lb`);
+  return parts.join(" ");
+}
 
 function render(uid, workouts) {
   const list = $("list");
@@ -94,7 +125,8 @@ function render(uid, workouts) {
     const main = document.createElement("div");
     main.className = "main";
     const title = document.createElement("div");
-    title.textContent = `${w.type} · ${w.duration} min${w.distance ? ` · ${w.distance} mi` : ""}`;
+    const lift = liftText(w);
+    title.textContent = `${w.type} · ${w.duration} min${w.distance ? ` · ${w.distance} mi` : ""}${lift ? ` · ${lift}` : ""}`;
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = w.notes ? `${w.date} — ${w.notes}` : w.date;   // textContent = no HTML injection

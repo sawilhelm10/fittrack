@@ -42,6 +42,11 @@
         <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
         <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
       </div>
+      <div class="row" id="lift-fields" hidden>
+        <input type="number" id="sets" placeholder="Sets" aria-label="Sets" min="1" inputmode="numeric">
+        <input type="number" id="reps" placeholder="Reps" aria-label="Reps per set" min="1" inputmode="numeric">
+        <input type="number" id="weight" placeholder="Lbs" aria-label="Weight in pounds" step="any" min="0" inputmode="decimal">
+      </div>
       <input id="notes" placeholder="Notes (optional)">
       <button type="submit">Log workout</button>
     </form>

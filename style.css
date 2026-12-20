@@ -4,6 +4,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* otherwise .row's display: flex would override the hidden attribute */
 body {
   margin: 0; background: var(--bg); color: var(--text);
   /* Respect the iPhone notch / home indicator when launched full-screen */
