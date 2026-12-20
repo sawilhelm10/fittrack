@@ -31,7 +31,7 @@
   </section>
 
   <main id="app-view" hidden>
-    <div id="timer" class="card">
+    <div id="timer" class="card workout-only">
       <div class="timer-row">
         <span>Workout time <strong id="timer-clock">0:00</strong></span>
         <button type="button" id="timer-discard" class="link" hidden>Discard</button>
@@ -50,11 +50,11 @@
     <form id="workout-form">
       <div class="row">
         <select id="type">
-          <option>Lift</option><option>Kettlebell</option><option>Run</option><option>Bike</option><option>Swim</option><option>Other</option>
+          <option>Lift</option><option>Kettlebell</option><option>Other</option><option>Body Weight</option>
         </select>
         <input type="date" id="date" required>
       </div>
-      <!-- app.js shows one of these two groups, depending on the type -->
+      <!-- app.js shows one of these three groups, depending on the type -->
       <fieldset id="lift-fields">
         <select id="muscle-group" aria-label="Muscle Group" required>
           <option value="">Muscle Group</option>
@@ -65,16 +65,19 @@
         <div id="history" class="card" aria-live="polite" hidden></div>
         <div id="form-sets" class="sets"></div>
       </fieldset>
-      <fieldset id="cardio-fields" class="row" hidden disabled>
+      <fieldset id="other-fields" class="row" hidden disabled>
         <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
         <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
       </fieldset>
-      <input id="notes" placeholder="Notes (optional)">
+      <fieldset id="weight-fields" hidden disabled>
+        <input type="number" id="weight" aria-label="Body weight in pounds" placeholder="Pounds" min="1" max="1000" step="0.1" inputmode="decimal" required>
+      </fieldset>
+      <input id="notes" class="workout-only" placeholder="Notes (optional)">
       <button type="submit" id="submit">Add to workout</button>
     </form>
 
     <!-- The buffer: exercises wait here until the whole workout is saved -->
-    <section id="workout" class="card" hidden>
+    <section id="workout" class="card workout-only" hidden>
       <h2 id="workout-title">Current workout</h2>
       <!-- Only shown while editing a saved workout -->
       <div id="edit-fields" hidden>
@@ -91,22 +94,30 @@
       <button type="button" id="edit-cancel" class="secondary" hidden>Cancel</button>
     </section>
 
-    <div id="summary" class="card"></div>
+    <div id="summary" class="card workout-only"></div>
 
-    <section class="card">
-      <h2>Body weight</h2>
-      <div id="weight-info" aria-live="polite"></div>
-      <form id="weight-form">
-        <div class="row">
-          <input type="number" id="weight" aria-label="Body weight in pounds" placeholder="Pounds" min="1" max="1000" step="0.1" inputmode="decimal" required>
-          <input type="date" id="weight-date" aria-label="Date weighed" required>
-        </div>
-        <button type="submit">Log weight</button>
-      </form>
+    <ul id="list" class="workout-only"></ul>
+    <button type="button" id="more" class="secondary workout-only" hidden></button>
+
+    <!-- Shown instead of the workout sections when the type is Body Weight -->
+    <section id="weight-page" hidden>
+      <div class="card">
+        <div id="weight-info" aria-live="polite"></div>
+        <div id="weight-chart" class="chart"></div>
+        <details id="weight-entries"><summary>Every entry</summary><ul id="weight-days"></ul></details>
+      </div>
+      <div class="card">
+        <div id="height-saved" hidden></div>
+        <form id="height-form" hidden>
+          <div>Enter your height once to see your BMI.</div>
+          <div class="row">
+            <label>Feet <input type="number" id="height-feet" min="1" max="8" inputmode="numeric" required></label>
+            <label>Inches <input type="number" id="height-inches" min="0" max="11.5" step="0.5" inputmode="decimal" required></label>
+          </div>
+          <button type="submit">Save height</button>
+        </form>
+      </div>
     </section>
-
-    <ul id="list"></ul>
-    <button type="button" id="more" class="secondary" hidden></button>
 
     <dialog id="progress" aria-labelledby="progress-title">
       <h2 id="progress-title"></h2>
@@ -114,14 +125,6 @@
       <div id="progress-chart" class="chart"></div>
       <details><summary>Every session</summary><div id="progress-days"></div></details>
       <button type="button" id="progress-close">Close</button>
-    </dialog>
-
-    <dialog id="weight-progress" aria-labelledby="weight-progress-title">
-      <h2 id="weight-progress-title">Body weight</h2>
-      <div id="weight-trend"></div>
-      <div id="weight-chart" class="chart"></div>
-      <details><summary>Every entry</summary><ul id="weight-days"></ul></details>
-      <button type="button" id="weight-close">Close</button>
     </dialog>
   </main>
 

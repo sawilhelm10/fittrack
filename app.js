@@ -27,8 +27,10 @@ const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 let unsubscribeLifts = null;
 let unsubscribeWeights = null;
+let unsubscribeHeight = null;
 let workouts = [];                // everything logged, newest first
 let weights = [];                 // body weight entries, oldest first, one per date
+let height = null;                // in inches; null until this user has entered it
 let liftGroups = starterLifts;    // muscle group -> exercise names
 let kettlebellNames = starterKettlebell;
 
@@ -40,9 +42,10 @@ onAuthStateChanged(auth, (user) => {
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
   if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
   if (unsubscribeWeights) { unsubscribeWeights(); unsubscribeWeights = null; }
+  if (unsubscribeHeight) { unsubscribeHeight(); unsubscribeHeight = null; }
   syncState = {};
-  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); }
-  else { workouts = []; weights = []; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
+  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startHeightSync(user.uid); }
+  else { workouts = []; weights = []; height = null; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
 
@@ -81,7 +84,7 @@ function startSync(uid) {
   });
 }
 
-// Workouts and body weight sync separately, so "synced" has to mean both of them are.
+// Workouts, body weight and height sync separately, so "synced" has to mean all of them are.
 let syncState = {};
 function showSync(name, state) {
   syncState[name] = state;
@@ -350,16 +353,20 @@ function resetFormSets() {
 $("muscle-group").addEventListener("change", () => { renderExercises(); resetFormSets(); });
 $("exercise").addEventListener("change", () => { resetFormSets(); renderHistory(); });
 
-// Strength and everything else use different fields. Disabling a group as well as hiding it means
+// Strength, Other and Body Weight use different fields. Disabling a group as well as hiding it means
 // a bad or missing value in a hidden field can't block the form from submitting.
 function updateTypeFields() {
-  const strength = isStrength($("type").value);
+  const strength = isStrength($("type").value), weight = isWeight();
+  $("app-view").classList.toggle("weight-page", weight);
+  $("weight-page").hidden = !weight;
+  $("weight-fields").hidden = $("weight-fields").disabled = !weight;
   $("lift-fields").hidden = $("lift-fields").disabled = !strength;
-  $("cardio-fields").hidden = $("cardio-fields").disabled = strength;
-  $("submit").textContent = strength ? "Add to workout" : "Log workout";
+  $("other-fields").hidden = $("other-fields").disabled = strength || weight;
+  $("submit").textContent = strength ? "Add to workout" : weight ? "Log weight" : "Log workout";
   renderExercises();
   resetFormSets();
   updateTimer();
+  renderWeight();
 }
 $("type").addEventListener("change", () => {
   $("exercise").value = "";   // a barbell weight shouldn't carry over to a kettlebell
@@ -467,7 +474,7 @@ function beep() {
 // Exercises wait here until the whole workout is saved as one entry. Like the timer, it's kept on
 // this device, so closing the app mid-workout doesn't lose anything.
 // Editing a saved workout uses the same card, but leaves the buffer alone until you're done.
-let editing = null;     // { workout, items }, where items is null for runs, rides and so on
+let editing = null;     // { workout, items }, where items is null for Other and for older runs, rides and swims
 let openItem = null;    // which exercise in the card has its sets showing
 const bufferKey = () => `workoutBuffer:${auth.currentUser?.uid}`;
 const getBuffer = () => JSON.parse(localStorage.getItem(bufferKey()) ?? "[]").map(copyExercise);
@@ -614,6 +621,7 @@ $("workout-form").addEventListener("submit", (e) => {
   if (!uid) return;
   const type = $("type").value;
   const notes = $("notes").value.trim();
+  if (isWeight()) { logWeight(uid); return; }
   if (isStrength(type)) {
     const exercise = $("exercise").value;
     const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: formSets };
@@ -698,12 +706,15 @@ function renderSummary() {
     count += Math.max(1, strength.filter((w) => w.date === date && (w.session || w.exercises)).length);
   }
   $("summary").replaceChildren(labelled("Last 7 days: ", [
-    `${count} workout${count === 1 ? "" : "s"}`, `${mins} min`, `${miles.toFixed(1)} mi`,
+    `${count} workout${count === 1 ? "" : "s"}`, `${mins} min`, miles && `${miles.toFixed(1)} mi`,
     `${pounds(workoutWeight(recent.flatMap(exercisesOf)))} lifted`
-  ].join(" · ")));
+  ].filter(Boolean).join(" · ")));
 }
 
 // ---------- Body weight ----------
+// Has its own page, picked from the same dropdown as the workout types.
+const isWeight = () => $("type").value === "Body Weight";
+
 // Stored in users/{uid}/weights. The date is also the document's ID, so there's only ever one entry
 // per day: logging the same date again replaces it, which is how you fix a typo.
 const weightRef = (uid, date) => doc(db, "users", uid, "weights", date);
@@ -734,27 +745,13 @@ function trendLines() {
 
 function renderWeight() {
   const latest = weights.at(-1);
-  if (!latest) {
-    $("weight-info").textContent = "Nothing logged yet";
-    $("weight-progress").close();
-    return;
-  }
-  $("weight-info").replaceChildren(
+  $("weight-entries").hidden = !latest;
+  if (!latest) $("weight-info").textContent = "No weight logged yet";
+  else $("weight-info").replaceChildren(
     labelled(`Latest (${latest.date}): `, `${latest.weight} lb`),
-    ...trendLines(),
-    makeButton("link", "See graph", openWeight)
+    ...(height ? [labelled("BMI: ", bmi(latest.weight, height).toFixed(1))] : []),
+    ...trendLines()
   );
-  if ($("weight-progress").open) renderWeightProgress();
-}
-
-function openWeight() {
-  $("weight-progress").showModal();   // open first, so the chart can measure its width
-  renderWeightProgress();
-}
-function renderWeightProgress() {
-  $("weight-trend").replaceChildren(...trendLines());
-  if (weights.length < 2) $("weight-chart").replaceChildren();
-  else drawChart($("weight-chart"), weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
   $("weight-days").replaceChildren(...[...weights].reverse().map(({ date, weight }) => {
     const li = make("li");
     li.append(labelled(`${date}: `, `${weight} lb`), makeButton("del", "✕", () => {
@@ -763,35 +760,78 @@ function renderWeightProgress() {
     }, `Delete weight for ${date}`));
     return li;
   }));
+  renderWeightChart();
 }
-$("weight-close").addEventListener("click", () => $("weight-progress").close());
+function renderWeightChart() {
+  const box = $("weight-chart");
+  if (weights.length < 2) box.replaceChildren();
+  // The chart is drawn to fit its box, which has no width while the page is hidden.
+  else if (box.clientWidth) drawChart(box, weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
+}
+window.addEventListener("resize", renderWeightChart);   // such as turning the phone sideways
 
-$("weight-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const uid = auth.currentUser?.uid;
-  if (!uid) return;
-  const date = $("weight-date").value, weight = optionalNumber("weight");
+function logWeight(uid) {
+  const date = $("date").value, weight = optionalNumber("weight");
   if (date > today()) { alert("That date hasn't happened yet."); return; }
   const logged = weights.find((w) => w.date === date);
   if (logged && logged.weight !== weight && !confirm(`Replace the ${logged.weight} lb you logged for ${date} with ${weight} lb?`)) return;
   // Not awaited, for the same reason as saveWorkout.
   setDoc(weightRef(uid, date), { date, weight }).catch((err) => alert("Save failed: " + err.message));
   $("weight").value = "";
-  $("weight-date").value = today();
+  $("date").value = today();
+}
+
+// ---------- Height and BMI ----------
+// Height is kept once per user, in users/{uid}/settings/body, so it follows them to every device.
+const heightRef = (uid) => doc(db, "users", uid, "settings", "body");
+const heightText = (inches) => `${Math.floor(inches / 12)} ft ${inches % 12} in`;
+
+// The standard formula for pounds and inches.
+const bmi = (pounds, inches) => 703 * pounds / inches ** 2;
+
+function startHeightSync(uid) {
+  unsubscribeHeight = onSnapshot(heightRef(uid), { includeMetadataChanges: true }, (snap) => {
+    const saved = snap.data()?.heightInches ?? null;
+    // Only redraw for a new height, so a sync update can't close the form while it's being filled in.
+    if (saved !== height || (!saved && $("height-form").hidden)) { height = saved; showHeightForm(!height); }
+    renderWeight();
+    showSync("height", snap.metadata);
+  }, (err) => {
+    showSync("height", { failed: true });
+    console.error(err);
+  });
+}
+
+// Shows either the height form or the saved height with a Change link.
+function showHeightForm(open) {
+  $("height-form").hidden = !open;
+  $("height-saved").hidden = open;
+  $("height-feet").value = height ? Math.floor(height / 12) : "";
+  $("height-inches").value = height ? height % 12 : "";
+  if (height) $("height-saved").replaceChildren(labelled("Height: ", heightText(height)), makeButton("link", "Change", () => showHeightForm(true)));
+}
+
+$("height-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const heightInches = optionalNumber("height-feet") * 12 + optionalNumber("height-inches");
+  setDoc(heightRef(uid), { heightInches }).catch((err) => alert("Save failed: " + err.message));
+  if (heightInches === height) showHeightForm(false);   // nothing new to sync, so close it here
 });
 
 function localDate(d) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 }
 function today() { return localDate(new Date()); }
-$("date").value = $("weight-date").value = today();
+$("date").value = today();
 updateTypeFields();
 showRest();
 
 // iOS often resumes the app instead of relaunching it, so move the date on if it was left at an earlier "today".
 let openedOn = today();
 document.addEventListener("visibilitychange", () => {
-  for (const id of ["date", "weight-date"]) if ($(id).value === openedOn) $(id).value = today();
+  if ($("date").value === openedOn) $("date").value = today();
   openedOn = today();
 });
 

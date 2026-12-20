@@ -52,9 +52,10 @@ header button.link { color: #fff; }
 .set.head span { font-size: .8rem; text-align: left; }
 #history { margin-bottom: 0; line-height: 1.5; }
 h2 { font-size: 1rem; margin: 0; color: var(--text); }
-#weight-info { line-height: 1.5; margin-top: 4px; }
-#weight-form { margin: 10px 0 0; }
+.weight-page .workout-only { display: none; } /* Body Weight has the screen to itself */
+#weight-page { line-height: 1.5; }
 #weight-days li { justify-content: space-between; }
+#height-form { margin: 0; }
 #workout { border: 2px solid var(--accent); }
 #workout-total { margin: 10px 0; }
 #workout-items .sets { flex-basis: 100%; }
