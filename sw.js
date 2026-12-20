@@ -1,5 +1,5 @@
 // Bump VERSION on each deploy. A changed sw.js is how the browser learns there's a new release.
-const VERSION = "v10";
+const VERSION = "v11";
 const CACHE = `fittrack-${VERSION}`;
 
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2/";

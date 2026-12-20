@@ -435,7 +435,14 @@ function showRest() {
 }
 function beep() {
   if (!sound) return;
-  for (const delay of [0, 0.3, 0.6]) {
+  // iPhones mute web sounds on silent unless the page says it's playing media, like a music app does.
+  // That can interrupt the user's own music, so only claim it for the beep itself.
+  if (navigator.audioSession) {
+    navigator.audioSession.type = "playback";
+    setTimeout(() => { navigator.audioSession.type = "auto"; }, 1500);
+  }
+  sound.resume();
+  for (const delay of [0.3, 0.6, 0.9]) {         // a short wait lets the phone make the switch
     const tone = sound.createOscillator();
     tone.frequency.value = 880;
     tone.connect(sound.destination);
