@@ -9,6 +9,7 @@
    The exercise menus work straight away from the starter list in `lifts.js`. To manage the list in
    Firestore instead, create collection `shared`, document ID `lifts`, with a field `groups` of type
    *map*: one *array* of *strings* per muscle group. It then replaces the starter list for everyone.
+   Kettlebell exercises work the same way, from a separate field `kettlebell` (an *array* of *strings*).
 5. Project settings (gear) → **Your apps → Web (</>)** → register → copy the config values into `config.js`.
 6. Authentication → Settings → **Authorized domains** → add `YOURNAME.github.io`.
 

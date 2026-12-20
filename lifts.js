@@ -37,3 +37,10 @@ export const starterLifts = {
     "Cable crunch", "Weighted sit-up", "Hanging leg raise", "Ab wheel rollout", "Russian twist", "Cable woodchop"
   ]
 };
+
+// The Kettlebell type has its own list with no muscle groups. A "kettlebell" array in shared/lifts replaces it.
+export const starterKettlebell = [
+  "Two-hand swing", "One-arm swing", "Goblet squat", "Front rack squat", "Clean", "Clean and press", "Clean and jerk",
+  "Snatch", "High pull", "Overhead press", "Push press", "Floor press", "Turkish get-up", "Windmill", "Halo",
+  "Deadlift", "Single-leg deadlift", "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster", "Figure 8", "Russian twist"
+];

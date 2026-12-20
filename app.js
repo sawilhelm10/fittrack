@@ -10,7 +10,7 @@ import {
   collection, addDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { starterLifts } from "./lifts.js";
+import { starterLifts, starterKettlebell } from "./lifts.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -26,6 +26,7 @@ let unsubscribe = null;
 let unsubscribeLifts = null;
 let workouts = [];                // everything logged, newest first
 let liftGroups = starterLifts;    // muscle group -> exercise names
+let kettlebellNames = starterKettlebell;
 
 // ---------- Auth ----------
 onAuthStateChanged(auth, (user) => {
@@ -80,15 +81,20 @@ function startSync(uid) {
 // The exercise list is shared by every user: document shared/lifts, field "groups", which maps each
 // muscle group to an array of exercise names. It's edited in the Firebase console; the security
 // rules make it read-only from the app. Until "groups" exists there, the list in lifts.js is used.
+// Kettlebell exercises work the same way, from a plain "kettlebell" array in the same document.
+const validNames = (names) => Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.trim()) : [];
+
 function startLiftSync() {
   renderGroups();
   unsubscribeLifts = onSnapshot(doc(db, "shared", "lifts"), (snap) => {
     const groups = {};
     for (const [group, names] of Object.entries(snap.data()?.groups ?? {})) {
-      const valid = Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.trim()) : [];
+      const valid = validNames(names);
       if (valid.length) groups[group] = valid;
     }
     liftGroups = Object.keys(groups).length ? groups : starterLifts;
+    const kettlebell = validNames(snap.data()?.kettlebell);
+    kettlebellNames = kettlebell.length ? kettlebell : starterKettlebell;
     renderGroups();
   }, (err) => console.error("Couldn't load the lift list:", err));
 }
@@ -102,14 +108,17 @@ function fillSelect(select, names) {
 }
 
 // Each step refreshes the one after it: muscle group -> exercise -> that exercise's history.
+// Kettlebell skips the muscle group and goes straight to its exercises.
 function renderGroups() {
   fillSelect($("muscle-group"), Object.keys(liftGroups));
   renderExercises();
 }
 function renderExercises() {
-  const group = $("muscle-group").value;
-  fillSelect($("exercise"), group ? liftGroups[group] : []);
-  $("exercise").hidden = $("exercise").disabled = !group;
+  const isKettlebell = $("type").value === "Kettlebell";
+  $("muscle-group").hidden = $("muscle-group").disabled = isKettlebell;
+  const names = isKettlebell ? kettlebellNames : liftGroups[$("muscle-group").value] ?? [];
+  fillSelect($("exercise"), names);
+  $("exercise").hidden = $("exercise").disabled = !names.length;
   renderHistory();
 }
 
@@ -119,8 +128,9 @@ function renderHistory() {
   const exercise = $("exercise").value;
   box.hidden = !exercise;
   if (!exercise) return;
-  // workouts is newest first, so the first match is the latest one.
-  const last = workouts.find((w) => exerciseOf(w)?.toLowerCase() === exercise.toLowerCase() && liftText(w));
+  // workouts is newest first, so the first match is the latest one. Types are kept apart because
+  // some names, like Deadlift, are both a barbell and a kettlebell exercise.
+  const last = workouts.find((w) => w.type === $("type").value && exerciseOf(w)?.toLowerCase() === exercise.toLowerCase() && liftText(w));
   if (!last) { box.textContent = "No history for this exercise yet"; return; }
   const line = (label, value) => {
     const div = document.createElement("div");
@@ -140,13 +150,17 @@ const exerciseOf = (w) => w.exercise ?? w.liftType;
 $("muscle-group").addEventListener("change", renderExercises);
 $("exercise").addEventListener("change", renderHistory);
 
-// Lifts and everything else use different fields. Disabling a group as well as hiding it means
+// Lift and Kettlebell share the sets/reps/weight fields and the timer.
+const isStrength = (type) => type === "Lift" || type === "Kettlebell";
+
+// Strength and everything else use different fields. Disabling a group as well as hiding it means
 // a bad or missing value in a hidden field can't block the form from submitting.
 function updateTypeFields() {
-  const isLift = $("type").value === "Lift";
-  $("lift-fields").hidden = $("lift-fields").disabled = !isLift;
-  $("cardio-fields").hidden = $("cardio-fields").disabled = isLift;
-  $("timer").hidden = !isLift;
+  const strength = isStrength($("type").value);
+  $("lift-fields").hidden = $("lift-fields").disabled = !strength;
+  $("cardio-fields").hidden = $("cardio-fields").disabled = strength;
+  $("timer").hidden = !strength;
+  renderExercises();
 }
 $("type").addEventListener("change", updateTypeFields);
 updateTypeFields();
@@ -191,7 +205,7 @@ $("timer-finish").addEventListener("click", () => {
   const duration = Math.max(1, Math.round((Date.now() - start) / 60000));
   if (!confirm(`Finish and save a ${duration} min workout?`)) return;
   // The time covers the whole workout, so it's saved as its own entry rather than on each exercise.
-  saveWorkout(uid, { type: "Lift", session: true, date: localDate(new Date(start)), duration, notes: "" });
+  saveWorkout(uid, { type: $("type").value, session: true, date: localDate(new Date(start)), duration, notes: "" });
   localStorage.removeItem(timerKey());
   updateTimer();
 });
@@ -207,10 +221,10 @@ $("workout-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const uid = auth.currentUser?.uid;
   if (!uid) return;
-  const isLift = $("type").value === "Lift";
-  const entry = { type: $("type").value, date: $("date").value, notes: $("notes").value.trim() };
-  if (isLift) {
-    entry.muscleGroup = $("muscle-group").value;
+  const type = $("type").value;
+  const entry = { type, date: $("date").value, notes: $("notes").value.trim() };
+  if (isStrength(type)) {
+    if (type === "Lift") entry.muscleGroup = $("muscle-group").value;
     entry.exercise = $("exercise").value;
     entry.sets = optionalNumber("sets");
     entry.reps = optionalNumber("reps");
@@ -222,8 +236,9 @@ $("workout-form").addEventListener("submit", (e) => {
   saveWorkout(uid, entry);
   e.target.reset();
   $("date").value = today();
-  updateTypeFields();                            // reset put the type back to Lift
-  renderExercises();                             // and cleared the muscle group
+  // reset put the type back to Lift, but stay on Kettlebell for logging several in a row.
+  if (type === "Kettlebell") $("type").value = type;
+  updateTypeFields();
 });
 
 function saveWorkout(uid, entry) {
@@ -253,7 +268,7 @@ function render(uid, workouts) {
     main.className = "main";
     const title = document.createElement("div");
     title.textContent = [
-      w.session ? "Lift workout" : w.type,
+      w.session ? `${w.type} workout` : w.type,
       exerciseOf(w),
       w.duration && `${w.duration} min`,
       w.distance && `${w.distance} mi`,
@@ -279,8 +294,8 @@ function renderSummary(workouts) {
   const recent = workouts.filter((w) => w.date >= weekAgo);
   const mins = recent.reduce((a, w) => a + (w.duration || 0), 0);
   const miles = recent.reduce((a, w) => a + (w.distance || 0), 0);
-  // Each exercise is its own entry, so count lifting once per day (or once per timed workout, if more).
-  const lifts = recent.filter((w) => w.type === "Lift");
+  // Each exercise is its own entry, so count strength work once per day (or once per timed workout, if more).
+  const lifts = recent.filter((w) => isStrength(w.type));
   let count = recent.length - lifts.length;
   for (const date of new Set(lifts.map((w) => w.date))) {
     count += Math.max(1, lifts.filter((w) => w.date === date && w.session).length);
