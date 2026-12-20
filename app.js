@@ -749,26 +749,31 @@ function renderWeight() {
   if (!latest) $("weight-info").textContent = "No weight logged yet";
   else $("weight-info").replaceChildren(
     labelled(`Latest (${latest.date}): `, `${latest.weight} lb`),
-    ...(height ? [labelled("BMI: ", bmi(latest.weight, height).toFixed(1))] : []),
+    ...(height ? [bmiLine(bmi(latest.weight, height))] : []),
     ...trendLines()
   );
   $("weight-days").replaceChildren(...[...weights].reverse().map(({ date, weight }) => {
     const li = make("li");
-    li.append(labelled(`${date}: `, `${weight} lb`), makeButton("del", "✕", () => {
+    li.append(labelled(`${date}: `, `${weight} lb${height ? ` · BMI ${bmi(weight, height).toFixed(1)}` : ""}`), makeButton("del", "✕", () => {
       if (!confirm(`Delete your weight for ${date}?`)) return;
       deleteDoc(weightRef(auth.currentUser.uid, date)).catch((err) => alert("Delete failed: " + err.message));
     }, `Delete weight for ${date}`));
     return li;
   }));
-  renderWeightChart();
+  renderWeightCharts();
 }
-function renderWeightChart() {
-  const box = $("weight-chart");
+function renderWeightCharts() {
+  const box = $("weight-chart"), bmiBox = $("bmi-chart");
+  bmiBox.hidden = weights.length < 2 || !height;
   if (weights.length < 2) box.replaceChildren();
   // The chart is drawn to fit its box, which has no width while the page is hidden.
-  else if (box.clientWidth) drawChart(box, weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
+  else if (box.clientWidth) {
+    drawChart(box, weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
+    if (height) drawChart(bmiBox, weights.map((w) => ({ date: w.date, bmi: bmi(w.weight, height) })),
+      [{ key: "bmi", label: "BMI", color: "#4169e1", decimals: 1, describe: (n) => bmiBand(n).name }], "", bmiBands);
+  }
 }
-window.addEventListener("resize", renderWeightChart);   // such as turning the phone sideways
+window.addEventListener("resize", renderWeightCharts);   // such as turning the phone sideways
 
 function logWeight(uid) {
   const date = $("date").value, weight = optionalNumber("weight");
@@ -786,8 +791,29 @@ function logWeight(uid) {
 const heightRef = (uid) => doc(db, "users", uid, "settings", "body");
 const heightText = (inches) => `${Math.floor(inches / 12)} ft ${inches % 12} in`;
 
-// The standard formula for pounds and inches.
-const bmi = (pounds, inches) => 703 * pounds / inches ** 2;
+// The standard formula for pounds and inches, rounded to one decimal so the category always matches
+// the number on screen: 24.96 shows as 25.0, so it has to count as Overweight.
+const bmi = (pounds, inches) => Math.round(7030 * pounds / inches ** 2) / 10;
+
+// The standard adult categories. Each one runs from its "from" up to, but not including, its "to".
+const bmiBands = [
+  { name: "Underweight", from: 0, to: 18.5, color: "#3aa0d8" },
+  { name: "Normal", from: 18.5, to: 25, color: "#0aac23" },
+  { name: "Overweight", from: 25, to: 30, color: "#fbb315" },
+  { name: "Obese", from: 30, to: Infinity, color: "#dc3c3d" }
+];
+const bmiBand = (value) => bmiBands.find((b) => value < b.to);
+
+function bmiLine(value) {
+  const band = bmiBand(value);
+  const badge = make("span", "badge"), dot = make("i");
+  badge.style.background = `${band.color}33`;   // the 33 on the end makes it see-through
+  dot.style.background = band.color;
+  badge.append(dot, `${value.toFixed(1)} ${band.name}`);
+  const line = make("div", "", "BMI: ");
+  line.append(badge);
+  return line;
+}
 
 function startHeightSync(uid) {
   unsubscribeHeight = onSnapshot(heightRef(uid), { includeMetadataChanges: true }, (snap) => {

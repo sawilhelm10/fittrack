@@ -56,6 +56,9 @@ h2 { font-size: 1rem; margin: 0; color: var(--text); }
 #weight-page { line-height: 1.5; }
 #weight-days li { justify-content: space-between; }
 #height-form { margin: 0; }
+/* The color is a tint with a solid dot, so the text stays dark enough to read on all of them. */
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; color: var(--text); font-weight: 600; }
+.badge i { width: 10px; height: 10px; border-radius: 50%; }
 #workout { border: 2px solid var(--accent); }
 #workout-total { margin: 10px 0; }
 #workout-items .sets { flex-basis: 100%; }
@@ -70,6 +73,8 @@ dialog details { margin: 10px 0 14px; }
 .chart text { font-size: 11px; fill: var(--muted); }
 .chart .grid { stroke: #ececf1; }
 .chart .cursor { stroke: #b9bdcb; }
+.chart .band { fill-opacity: .16; }
+.chart .band-name { paint-order: stroke; stroke: #fff; stroke-width: 3px; } /* keeps it readable where the line crosses */
 .readout { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .85rem; }
 .readout i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 ul { list-style: none; padding: 0; margin: 0; }

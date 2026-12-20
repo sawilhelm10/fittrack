@@ -2,6 +2,8 @@
 // points: [{ date: "YYYY-MM-DD", <key>: number }], oldest first, at least two.
 // series: [{ key, label, color, decimals }]. They share one axis, so they must be in the same unit.
 // decimals is how precisely to show the selected value; whole numbers if left out.
+// A series can also have describe, a function that turns a value into a word to show after it.
+// bands: optional [{ name, from, to, color }], shaded behind the lines to show what a value means.
 const SVG = "http://www.w3.org/2000/svg";
 
 function node(tag, attrs, text) {
@@ -24,7 +26,7 @@ function ticksFor(min, max) {
   return ticks;
 }
 
-export function drawChart(box, points, series, unit) {
+export function drawChart(box, points, series, unit, bands = []) {
   const width = box.clientWidth, height = 200;
   const left = 38, right = width - 10, top = 10, bottom = height - 24;
   const values = points.flatMap((p) => series.map((s) => p[s.key]));
@@ -38,6 +40,14 @@ export function drawChart(box, points, series, unit) {
   readout.className = "readout";
   const svg = node("svg", { width, height, role: "img", "aria-label": `${series.map((s) => s.label).join(" and ")} over time` });
 
+  for (const band of bands) {
+    // Only the part of the band that's within the axis.
+    const low = Math.max(band.from, ticks[0]), high = Math.min(band.to, ticks.at(-1));
+    if (low >= high) continue;
+    const size = y(low) - y(high);
+    svg.append(node("rect", { x: left, y: y(high), width: right - left, height: size, fill: band.color, class: "band" }));
+    if (size >= 16) svg.append(node("text", { x: left + 6, y: y(low) - 5, class: "band-name" }, band.name));
+  }
   for (const t of ticks) {
     svg.append(node("line", { x1: left, x2: right, y1: y(t), y2: y(t), class: "grid" }));
     svg.append(node("text", { x: left - 6, y: y(t) + 4, "text-anchor": "end" }, t));
@@ -66,6 +76,7 @@ export function drawChart(box, points, series, unit) {
       const value = document.createElement("strong");
       value.textContent = `${points[i][s.key].toFixed(s.decimals ?? 0)}${unit}`;
       item.append(swatch, `${s.label} `, value);
+      if (s.describe) item.append(` ${s.describe(points[i][s.key])}`);
       return item;
     }));
   }
