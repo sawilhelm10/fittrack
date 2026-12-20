@@ -125,7 +125,7 @@ $("workout-form").addEventListener("submit", (e) => {
   }).catch((err) => alert("Save failed: " + err.message));
   e.target.reset();
   $("date").value = today();
-  updateLiftFields();                            // reset put the type back to Run
+  updateLiftFields();                            // reset put the type back to Lift
 });
 
 // "3 × 10 @ 135 lb", leaving out whatever wasn't filled in. Older workouts have none of these.
