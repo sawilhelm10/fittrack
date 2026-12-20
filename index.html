@@ -42,6 +42,10 @@
         <input type="number" id="duration" placeholder="Minutes" min="1" inputmode="numeric" required>
         <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
       </div>
+      <select id="lift-type" aria-label="Type of lift" hidden>
+        <option value="">Type of lift</option>
+        <!-- The lift options will be loaded from a database later -->
+      </select>
       <div class="row" id="lift-fields" hidden>
         <input type="number" id="sets" placeholder="Sets" aria-label="Sets" min="1" inputmode="numeric">
         <input type="number" id="reps" placeholder="Reps" aria-label="Reps per set" min="1" inputmode="numeric">

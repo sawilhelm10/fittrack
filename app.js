@@ -67,12 +67,12 @@ function startSync(uid) {
   });
 }
 
-// Sets/reps/weight only apply to lifts, and miles only to everything else. Disabling the inputs as well as hiding them means
+// Lift type/sets/reps/weight only apply to lifts, and miles only to everything else. Disabling the inputs as well as hiding them means
 // a bad value left in a hidden field can't block the form from submitting.
 function updateLiftFields() {
   const isLift = $("type").value === "Lift";
-  $("lift-fields").hidden = !isLift;
-  for (const id of ["sets", "reps", "weight"]) $(id).disabled = !isLift;
+  $("lift-type").hidden = $("lift-fields").hidden = !isLift;
+  for (const id of ["lift-type", "sets", "reps", "weight"]) $(id).disabled = !isLift;
   $("distance").hidden = $("distance").disabled = isLift;
 }
 $("type").addEventListener("change", updateLiftFields);
@@ -96,6 +96,7 @@ $("workout-form").addEventListener("submit", (e) => {
     date: $("date").value,                       // "YYYY-MM-DD" sorts correctly as a string
     duration: parseInt($("duration").value, 10),
     distance: isLift ? null : optionalNumber("distance"),
+    liftType: isLift ? $("lift-type").value || null : null,   // null until one is picked
     sets: isLift ? optionalNumber("sets") : null,
     reps: isLift ? optionalNumber("reps") : null,
     weight: isLift ? optionalNumber("weight") : null,
@@ -126,7 +127,7 @@ function render(uid, workouts) {
     main.className = "main";
     const title = document.createElement("div");
     const lift = liftText(w);
-    title.textContent = `${w.type} · ${w.duration} min${w.distance ? ` · ${w.distance} mi` : ""}${lift ? ` · ${lift}` : ""}`;
+    title.textContent = `${w.type}${w.liftType ? ` · ${w.liftType}` : ""} · ${w.duration} min${w.distance ? ` · ${w.distance} mi` : ""}${lift ? ` · ${lift}` : ""}`;
     const meta = document.createElement("div");
     meta.className = "meta";
     meta.textContent = w.notes ? `${w.date} — ${w.notes}` : w.date;   // textContent = no HTML injection
