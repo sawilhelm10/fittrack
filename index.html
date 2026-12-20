@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>FitTrack</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#0b1d2e">
+  <meta name="theme-color" content="#4169e1">
   <!-- iOS-specific: full-screen launch, status bar style, home screen name/icon -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -35,13 +35,12 @@
       <span>Workout time <strong id="timer-clock">0:00</strong></span>
       <button type="button" id="timer-discard" class="link" hidden>Discard</button>
       <button type="button" id="timer-start">Start</button>
-      <button type="button" id="timer-finish" hidden>Finish</button>
     </div>
 
     <form id="workout-form">
       <div class="row">
         <select id="type">
-          <option>Lift</option><option>Run</option><option>Kettlebell</option><option>Bike</option><option>Swim</option><option>Other</option>
+          <option>Lift</option><option>Kettlebell</option><option>Run</option><option>Bike</option><option>Swim</option><option>Other</option>
         </select>
         <input type="date" id="date" required>
       </div>
@@ -55,9 +54,9 @@
         </select>
         <div id="history" class="card" aria-live="polite" hidden></div>
         <div class="row">
-          <input type="number" id="sets" placeholder="Sets" aria-label="Sets" min="1" inputmode="numeric" required>
-          <input type="number" id="reps" placeholder="Reps" aria-label="Reps per set" min="1" inputmode="numeric" required>
-          <input type="number" id="weight" placeholder="Lbs" aria-label="Weight in pounds" step="any" min="0" inputmode="decimal">
+          <label>Sets <input type="number" id="sets" value="3" min="1" inputmode="numeric" required></label>
+          <label>Reps <input type="number" id="reps" value="8" min="1" inputmode="numeric" required></label>
+          <label><span id="weight-label">Lbs</span> <input type="number" id="weight" step="any" min="0" inputmode="decimal"></label>
         </div>
       </fieldset>
       <fieldset id="cardio-fields" class="row" hidden disabled>
@@ -65,8 +64,16 @@
         <input type="number" id="distance" placeholder="Miles (opt.)" step="0.01" min="0" inputmode="decimal">
       </fieldset>
       <input id="notes" placeholder="Notes (optional)">
-      <button type="submit">Log workout</button>
+      <button type="submit" id="submit">Add to workout</button>
     </form>
+
+    <!-- The buffer: exercises wait here until the whole workout is saved -->
+    <section id="workout" class="card" hidden>
+      <h2>Current workout</h2>
+      <ul id="workout-items"></ul>
+      <p>Total weight <strong id="workout-total"></strong></p>
+      <button type="button" id="finish">Finish and save workout</button>
+    </section>
 
     <div id="summary" class="card"></div>
     <ul id="list"></ul>

@@ -44,3 +44,19 @@ export const starterKettlebell = [
   "Snatch", "High pull", "Overhead press", "Push press", "Floor press", "Turkish get-up", "Windmill", "Halo",
   "Deadlift", "Single-leg deadlift", "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster", "Figure 8", "Russian twist"
 ];
+
+// Exercises where the weight entered is for one arm or leg. Their weight shows as "per side" and
+// counts twice in the totals. Listed by type, because a barbell overhead press isn't per side.
+export const perSide = {
+  Lift: [
+    "Dumbbell bench press", "Incline dumbbell press", "Dumbbell fly", "Cable fly", "Dumbbell row",
+    "Dumbbell shoulder press", "Arnold press", "Lateral raise", "Cable lateral raise", "Front raise", "Rear delt fly",
+    "Dumbbell curl", "Hammer curl", "Incline dumbbell curl", "Concentration curl", "Triceps kickback",
+    "Lunge", "Bulgarian split squat", "Step-up", "Cable kickback"
+  ],
+  Kettlebell: [
+    "One-arm swing", "Front rack squat", "Clean", "Clean and press", "Clean and jerk", "Snatch", "High pull",
+    "Overhead press", "Push press", "Floor press", "Turkish get-up", "Windmill", "Single-leg deadlift",
+    "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster"
+  ]
+};
