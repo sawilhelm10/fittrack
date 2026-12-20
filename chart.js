@@ -1,6 +1,7 @@
 // A small line chart drawn as SVG, so there's no chart library to load.
 // points: [{ date: "YYYY-MM-DD", <key>: number }], oldest first, at least two.
-// series: [{ key, label, color }]. They share one axis, so they must be in the same unit.
+// series: [{ key, label, color, decimals }]. They share one axis, so they must be in the same unit.
+// decimals is how precisely to show the selected value; whole numbers if left out.
 const SVG = "http://www.w3.org/2000/svg";
 
 function node(tag, attrs, text) {
@@ -63,7 +64,7 @@ export function drawChart(box, points, series, unit) {
       const swatch = document.createElement("i");
       swatch.style.background = s.color;
       const value = document.createElement("strong");
-      value.textContent = `${Math.round(points[i][s.key])}${unit}`;
+      value.textContent = `${points[i][s.key].toFixed(s.decimals ?? 0)}${unit}`;
       item.append(swatch, `${s.label} `, value);
       return item;
     }));

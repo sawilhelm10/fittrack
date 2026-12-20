@@ -92,15 +92,36 @@
     </section>
 
     <div id="summary" class="card"></div>
+
+    <section class="card">
+      <h2>Body weight</h2>
+      <div id="weight-info" aria-live="polite"></div>
+      <form id="weight-form">
+        <div class="row">
+          <input type="number" id="weight" aria-label="Body weight in pounds" placeholder="Pounds" min="1" max="1000" step="0.1" inputmode="decimal" required>
+          <input type="date" id="weight-date" aria-label="Date weighed" required>
+        </div>
+        <button type="submit">Log weight</button>
+      </form>
+    </section>
+
     <ul id="list"></ul>
     <button type="button" id="more" class="secondary" hidden></button>
 
     <dialog id="progress" aria-labelledby="progress-title">
       <h2 id="progress-title"></h2>
       <div id="progress-records"></div>
-      <div id="progress-chart"></div>
+      <div id="progress-chart" class="chart"></div>
       <details><summary>Every session</summary><div id="progress-days"></div></details>
       <button type="button" id="progress-close">Close</button>
+    </dialog>
+
+    <dialog id="weight-progress" aria-labelledby="weight-progress-title">
+      <h2 id="weight-progress-title">Body weight</h2>
+      <div id="weight-trend"></div>
+      <div id="weight-chart" class="chart"></div>
+      <details><summary>Every entry</summary><ul id="weight-days"></ul></details>
+      <button type="button" id="weight-close">Close</button>
     </dialog>
   </main>
 

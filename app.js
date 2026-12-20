@@ -12,6 +12,7 @@ import {
 import { firebaseConfig } from "./config.js";
 import { starterLifts, starterKettlebell, perSide } from "./lifts.js";
 import { drawChart } from "./chart.js";
+import { weightTrend } from "./trend.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -25,7 +26,9 @@ const db = initializeFirestore(app, {
 const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 let unsubscribeLifts = null;
+let unsubscribeWeights = null;
 let workouts = [];                // everything logged, newest first
+let weights = [];                 // body weight entries, oldest first, one per date
 let liftGroups = starterLifts;    // muscle group -> exercise names
 let kettlebellNames = starterKettlebell;
 
@@ -36,8 +39,10 @@ onAuthStateChanged(auth, (user) => {
   $("signout").hidden = !user;
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
   if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
-  if (user) { startSync(user.uid); startLiftSync(); }
-  else { workouts = []; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
+  if (unsubscribeWeights) { unsubscribeWeights(); unsubscribeWeights = null; }
+  syncState = {};
+  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); }
+  else { workouts = []; weights = []; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
 
@@ -69,14 +74,21 @@ function startSync(uid) {
     workouts.sort((a, b) => b.date.localeCompare(a.date) || loggedAt(b) - loggedAt(a));
     render(uid);
     renderHistory();
-    const s = $("sync-status");
-    if (snap.metadata.hasPendingWrites) { s.textContent = "saving…"; s.className = "pill pending"; }
-    else if (snap.metadata.fromCache) { s.textContent = "offline"; s.className = "pill pending"; }
-    else { s.textContent = "synced"; s.className = "pill synced"; }
+    showSync("workouts", snap.metadata);
   }, (err) => {
-    $("sync-status").textContent = "error";
+    showSync("workouts", { failed: true });
     console.error(err);
   });
+}
+
+// Workouts and body weight sync separately, so "synced" has to mean both of them are.
+let syncState = {};
+function showSync(name, state) {
+  syncState[name] = state;
+  const any = (key) => Object.values(syncState).some((x) => x[key]);
+  const text = any("failed") ? "error" : any("hasPendingWrites") ? "saving…" : any("fromCache") ? "offline" : "synced";
+  $("sync-status").textContent = text;
+  $("sync-status").className = `pill ${text === "synced" ? "synced" : "pending"}`;
 }
 
 // The exercise list is shared by every user: document shared/lifts, field "groups", which maps each
@@ -691,18 +703,95 @@ function renderSummary() {
   ].join(" · ")));
 }
 
+// ---------- Body weight ----------
+// Stored in users/{uid}/weights. The date is also the document's ID, so there's only ever one entry
+// per day: logging the same date again replaces it, which is how you fix a typo.
+const weightRef = (uid, date) => doc(db, "users", uid, "weights", date);
+
+function startWeightSync(uid) {
+  const q = query(collection(db, "users", uid, "weights"), orderBy("date"));
+  unsubscribeWeights = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+    weights = snap.docs.map((d) => d.data());
+    renderWeight();
+    showSync("weights", snap.metadata);
+  }, (err) => {
+    showSync("weights", { failed: true });
+    console.error(err);
+  });
+}
+
+// "Trending down 1.8 lb over 12 days", with a line underneath saying what that's based on.
+function trendLines() {
+  const trend = weightTrend(weights);
+  if (!trend) return [make("div", "", "Log your weight on another day to see a trend.")];
+  const { change, days, count, from, to } = trend;
+  const over = `over ${days} day${days === 1 ? "" : "s"}`;
+  const size = Math.round(Math.abs(change) * 10) / 10;
+  // Less than half a pound is too small to call a direction.
+  const text = size < 0.5 ? `Holding steady ${over}` : `Trending ${change > 0 ? "up" : "down"} ${size} lb ${over}`;
+  return [make("strong", "", text), make("div", "meta", `Best fit of your last ${count} entries, ${from} to ${to}`)];
+}
+
+function renderWeight() {
+  const latest = weights.at(-1);
+  if (!latest) {
+    $("weight-info").textContent = "Nothing logged yet";
+    $("weight-progress").close();
+    return;
+  }
+  $("weight-info").replaceChildren(
+    labelled(`Latest (${latest.date}): `, `${latest.weight} lb`),
+    ...trendLines(),
+    makeButton("link", "See graph", openWeight)
+  );
+  if ($("weight-progress").open) renderWeightProgress();
+}
+
+function openWeight() {
+  $("weight-progress").showModal();   // open first, so the chart can measure its width
+  renderWeightProgress();
+}
+function renderWeightProgress() {
+  $("weight-trend").replaceChildren(...trendLines());
+  if (weights.length < 2) $("weight-chart").replaceChildren();
+  else drawChart($("weight-chart"), weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
+  $("weight-days").replaceChildren(...[...weights].reverse().map(({ date, weight }) => {
+    const li = make("li");
+    li.append(labelled(`${date}: `, `${weight} lb`), makeButton("del", "✕", () => {
+      if (!confirm(`Delete your weight for ${date}?`)) return;
+      deleteDoc(weightRef(auth.currentUser.uid, date)).catch((err) => alert("Delete failed: " + err.message));
+    }, `Delete weight for ${date}`));
+    return li;
+  }));
+}
+$("weight-close").addEventListener("click", () => $("weight-progress").close());
+
+$("weight-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const date = $("weight-date").value, weight = optionalNumber("weight");
+  if (date > today()) { alert("That date hasn't happened yet."); return; }
+  const logged = weights.find((w) => w.date === date);
+  if (logged && logged.weight !== weight && !confirm(`Replace the ${logged.weight} lb you logged for ${date} with ${weight} lb?`)) return;
+  // Not awaited, for the same reason as saveWorkout.
+  setDoc(weightRef(uid, date), { date, weight }).catch((err) => alert("Save failed: " + err.message));
+  $("weight").value = "";
+  $("weight-date").value = today();
+});
+
 function localDate(d) {
   return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 }
 function today() { return localDate(new Date()); }
-$("date").value = today();
+$("date").value = $("weight-date").value = today();
 updateTypeFields();
 showRest();
 
 // iOS often resumes the app instead of relaunching it, so move the date on if it was left at an earlier "today".
 let openedOn = today();
 document.addEventListener("visibilitychange", () => {
-  if ($("date").value === openedOn) $("date").value = today();
+  for (const id of ["date", "weight-date"]) if ($(id).value === openedOn) $(id).value = today();
   openedOn = today();
 });
 
