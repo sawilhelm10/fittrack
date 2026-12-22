@@ -45,8 +45,22 @@ export const starterKettlebell = [
   "Deadlift", "Single-leg deadlift", "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster", "Figure 8", "Russian twist"
 ];
 
+// So does the Bodyweight type, replaced by a "bodyweight" array.
+export const starterBodyweight = [
+  "Push-up", "Incline push-up", "Decline push-up", "Diamond push-up", "Wide push-up", "Pike push-up", "Handstand push-up",
+  "Pull-up", "Chin-up", "Inverted row", "Chest dip", "Bench dip",
+  "Squat", "Jump squat", "Pistol squat", "Lunge", "Reverse lunge", "Bulgarian split squat", "Step-up", "Wall sit",
+  "Glute bridge", "Single-leg glute bridge", "Nordic curl", "Calf raise", "Single-leg calf raise",
+  "Plank", "Side plank", "Hollow hold", "L-sit", "Dead hang", "Sit-up", "Crunch", "Bicycle crunch", "Leg raise",
+  "Hanging leg raise", "Russian twist", "Superman", "Mountain climber", "Burpee", "Jumping jack"
+];
+
+// Bodyweight exercises measured in seconds instead of reps.
+export const timedHolds = ["Wall sit", "Plank", "Side plank", "Hollow hold", "L-sit", "Dead hang"];
+
 // Exercises where the weight entered is for one arm or leg. Their weight shows as "per side" and
 // counts twice in the totals. Listed by type, because a barbell overhead press isn't per side.
+// For Bodyweight it's the reps or seconds that are per side.
 export const perSide = {
   Lift: [
     "Dumbbell bench press", "Incline dumbbell press", "Dumbbell fly", "Cable fly", "Dumbbell row",
@@ -58,5 +72,9 @@ export const perSide = {
     "One-arm swing", "Front rack squat", "Clean", "Clean and press", "Clean and jerk", "Snatch", "High pull",
     "Overhead press", "Push press", "Floor press", "Turkish get-up", "Windmill", "Single-leg deadlift",
     "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster"
+  ],
+  Bodyweight: [
+    "Pistol squat", "Lunge", "Reverse lunge", "Bulgarian split squat", "Step-up",
+    "Single-leg glute bridge", "Single-leg calf raise", "Side plank"
   ]
 };

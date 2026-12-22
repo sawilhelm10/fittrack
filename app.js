@@ -10,7 +10,7 @@ import {
   collection, addDoc, setDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { starterLifts, starterKettlebell, perSide } from "./lifts.js";
+import { starterLifts, starterKettlebell, starterBodyweight, timedHolds, perSide } from "./lifts.js";
 import { drawChart } from "./chart.js";
 import { weightTrend } from "./trend.js";
 
@@ -33,6 +33,7 @@ let weights = [];                 // body weight entries, oldest first, one per 
 let height = null;                // in inches; null until this user has entered it
 let liftGroups = starterLifts;    // muscle group -> exercise names
 let kettlebellNames = starterKettlebell;
+let bodyweightNames = starterBodyweight;
 
 // ---------- Auth ----------
 onAuthStateChanged(auth, (user) => {
@@ -97,7 +98,8 @@ function showSync(name, state) {
 // The exercise list is shared by every user: document shared/lifts, field "groups", which maps each
 // muscle group to an array of exercise names. It's edited in the Firebase console; the security
 // rules make it read-only from the app. Until "groups" exists there, the list in lifts.js is used.
-// Kettlebell exercises work the same way, from a plain "kettlebell" array in the same document.
+// Kettlebell and bodyweight exercises work the same way, from plain "kettlebell" and "bodyweight"
+// arrays in the same document.
 const validNames = (names) => Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.trim()) : [];
 
 function startLiftSync() {
@@ -111,6 +113,8 @@ function startLiftSync() {
     liftGroups = Object.keys(groups).length ? groups : starterLifts;
     const kettlebell = validNames(snap.data()?.kettlebell);
     kettlebellNames = kettlebell.length ? kettlebell : starterKettlebell;
+    const bodyweight = validNames(snap.data()?.bodyweight);
+    bodyweightNames = bodyweight.length ? bodyweight : starterBodyweight;
     renderGroups();
   }, (err) => console.error("Couldn't load the lift list:", err));
 }
@@ -124,26 +128,29 @@ function fillSelect(select, names) {
 }
 
 // Each step refreshes the one after it: muscle group -> exercise -> that exercise's history.
-// Kettlebell skips the muscle group and goes straight to its exercises.
+// Kettlebell and Bodyweight skip the muscle group and go straight to their exercises.
 function renderGroups() {
   fillSelect($("muscle-group"), Object.keys(liftGroups));
   renderExercises();
 }
 function renderExercises() {
-  const isKettlebell = $("type").value === "Kettlebell";
-  $("muscle-group").hidden = $("muscle-group").disabled = isKettlebell;
-  const names = isKettlebell ? kettlebellNames : liftGroups[$("muscle-group").value] ?? [];
+  const ungrouped = { Kettlebell: kettlebellNames, Bodyweight: bodyweightNames }[$("type").value];
+  $("muscle-group").hidden = $("muscle-group").disabled = !!ungrouped;
+  const names = ungrouped ?? liftGroups[$("muscle-group").value] ?? [];
   fillSelect($("exercise"), names);
   $("exercise").hidden = $("exercise").disabled = !names.length;
   renderHistory();
 }
 
 // ---------- Exercise data ----------
-// Lift and Kettlebell share the same fields and the timers.
-const isStrength = (type) => type === "Lift" || type === "Kettlebell";
+// These types share the same fields and the timers. "Bodyweight" is exercises like push-ups; the
+// "Body Weight" type further down is the page for tracking what you weigh.
+const isStrength = (type) => ["Lift", "Kettlebell", "Bodyweight"].includes(type);
 // Lifts logged before muscle groups existed kept their name in liftType.
 const exerciseOf = (x) => x.exercise ?? x.liftType;
 const isSide = (x) => x.perSide ?? !!perSide[x.type]?.includes(exerciseOf(x));
+// Holds like a plank are timed: the "reps" of each set are seconds.
+const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && timedHolds.includes(exerciseOf(x)));
 
 // Every exercise has a list of sets, each { reps, weight }. Older ones stored one sets/reps/weight
 // for the whole exercise, so spell those out as a list too.
@@ -164,23 +171,33 @@ function copyExercise(x) {
   return {
     type: x.type, exercise: exerciseOf(x) ?? "Unnamed lift", perSide: isSide(x), notes: x.notes ?? "",
     setList: setsOf(x).map((s) => ({ ...s })),
+    ...(isTimed(x) && { timed: true }),
     ...(x.muscleGroup && { muscleGroup: x.muscleGroup })   // Firestore rejects undefined values
   };
 }
 
 // Total weight moved: reps x weight for every set, counting both sides when the weight is per side.
-const totalWeight = (x) => setsOf(x).reduce((sum, s) => sum + (s.reps || 0) * (s.weight || 0), 0) * (isSide(x) ? 2 : 1);
+// Bodyweight exercises only count weight that was added, and holds don't move any.
+const totalWeight = (x) => isTimed(x) ? 0 : setsOf(x).reduce((sum, s) => sum + (s.reps || 0) * (s.weight || 0), 0) * (isSide(x) ? 2 : 1);
 const workoutWeight = (items) => items.reduce((sum, x) => sum + totalWeight(x), 0);
 const pounds = (n) => `${Math.round(n).toLocaleString()} lb`;
 
-// Estimated one rep max from the best set; 0 if there's no weight to go on.
-const oneRepMax = (x) => Math.max(0, ...setsOf(x).map((s) => (s.reps ? (s.weight || 0) * (1 + s.reps / 30) : 0)));
+// Estimated one rep max from the best set; 0 if there's no weight to go on. The formula needs the whole
+// load, so it doesn't work for bodyweight exercises, where only the added weight is known.
+const oneRepMax = (x) => x.type === "Bodyweight" ? 0 : Math.max(0, ...setsOf(x).map((s) => (s.reps ? (s.weight || 0) * (1 + s.reps / 30) : 0)));
 
 // "3 × 8 @ 135 lb", "8, 8, 6 @ 135 lb" or "8 @ 135, 6 @ 145 lb", depending on what changed between sets.
 function liftText(x) {
   const sets = setsOf(x);
   if (!sets.length) return "";
   const same = (key) => sets.every((s) => s[key] === sets[0][key]);
+  if (x.type === "Bodyweight") {
+    // "3 × 12", "3 × 30 sec per side" or "3 × 8 + 25 lb", where the weight is what was added
+    const reps = (n) => `${n}${isTimed(x) ? " sec" : ""}${isSide(x) ? " per side" : ""}`;
+    const added = (s) => (s.weight ? ` + ${s.weight} lb` : "");
+    if (!same("weight")) return sets.map((s) => reps(s.reps) + added(s)).join(", ");
+    return reps(same("reps") ? `${sets.length} × ${sets[0].reps}` : sets.map((s) => s.reps).join(", ")) + added(sets[0]);
+  }
   const unit = ` lb${isSide(x) ? " per side" : ""}`;
   if (!same("weight")) return sets.map((s) => (s.weight ? `${s.reps} @ ${s.weight}` : s.reps)).join(", ") + unit;
   const reps = !sets[0].reps ? `${sets.length} sets`
@@ -271,6 +288,10 @@ function renderHistory() {
       labelled(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
     );
   }
+  if (type === "Bodyweight") {
+    const best = recordOf(progressOf(type, name), "reps");
+    box.append(labelled(`Personal record (${best.date}): `, `${best.reps} ${isTimed(last) ? "sec" : "reps"}${side}`));
+  }
   box.append(makeButton("link", "See progress", () => openProgress(type, name)));
 }
 
@@ -278,30 +299,36 @@ function openProgress(type, name) {
   const days = progressOf(type, name);
   if (!days.length) return;
   const side = isSide({ type, exercise: name }) ? " per side" : "";
-  $("progress-title").textContent = type === "Kettlebell" ? `${name} (kettlebell)` : name;
+  const bodyweight = type === "Bodyweight", timed = isTimed({ type, exercise: name });
+  $("progress-title").textContent = type === "Lift" ? name : `${name} (${type.toLowerCase()})`;
   const heaviest = recordOf(days, "weight"), strongest = recordOf(days, "oneRepMax"), most = recordOf(days, "reps");
-  $("progress-records").replaceChildren(...(heaviest.weight ? [
+  const weighted = heaviest.weight && !bodyweight;
+  $("progress-records").replaceChildren(...(weighted ? [
     labelled(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side),
     labelled(`Heaviest set (${heaviest.date}): `, `${heaviest.weight} lb${side}`)
-  ] : [labelled(`Most reps in a set (${most.date}): `, most.reps)]));
+  ] : [
+    labelled(`${timed ? "Longest hold" : "Most reps in a set"} (${most.date}): `, `${most.reps}${timed ? " sec" : ""}${bodyweight ? side : ""}`),
+    ...(heaviest.weight ? [labelled(`Most added weight (${heaviest.date}): `, `${heaviest.weight} lb`)] : [])
+  ]));
   $("progress-days").replaceChildren(...[...days].reverse().map((d) => labelled(`${d.date}: `, d.text)));
   $("progress").showModal();   // open first, so the chart can measure its width
   // Days logged without a weight would drop the lines to zero, so leave them off the weight chart.
-  const points = heaviest.weight ? days.filter((d) => d.oneRepMax) : days;
+  const points = weighted ? days.filter((d) => d.oneRepMax) : days;
   if (points.length < 2) $("progress-chart").textContent = "Log this on another day to see a chart.";
-  else if (heaviest.weight) drawChart($("progress-chart"), points, [
+  else if (weighted) drawChart($("progress-chart"), points, [
     { key: "oneRepMax", label: "One rep max", color: "#4169e1" },
     { key: "weight", label: "Heaviest set", color: "#c2570c" }
   ], " lb");
-  else drawChart($("progress-chart"), points, [{ key: "reps", label: "Most reps", color: "#4169e1" }], "");
+  else drawChart($("progress-chart"), points, [{ key: "reps", label: timed ? "Longest hold" : "Most reps", color: "#4169e1" }], timed ? " sec" : "");
 }
 $("progress-close").addEventListener("click", () => $("progress").close());
 
 // ---------- Set rows ----------
-// Draws one row per set, editing the sets array in place.
-function renderSets(box, sets, side, onChange) {
+// Draws one row per set of exercise x, editing the sets array in place.
+function renderSets(box, sets, x, onChange) {
+  const side = isSide(x) ? " per side" : "", timed = isTimed(x), bodyweight = x.type === "Bodyweight";
   const inputs = { reps: [], weight: [] };
-  const redraw = () => { renderSets(box, sets, side, onChange); onChange?.(); };
+  const redraw = () => { renderSets(box, sets, x, onChange); onChange?.(); };
 
   const field = (i, key, label) => {
     const input = make("input");
@@ -331,23 +358,28 @@ function renderSets(box, sets, side, onChange) {
   };
 
   const header = make("div", "set head");
-  header.append(make("span", "", "Set"), make("span", "", "Reps"), make("span", "", side ? "Lbs per side" : "Lbs"), make("span"));
+  header.append(
+    make("span", "", "Set"),
+    make("span", "", (timed ? "Seconds" : "Reps") + (bodyweight ? side : "")),
+    make("span", "", bodyweight ? "Added lbs (opt.)" : `Lbs${side}`),
+    make("span")
+  );
   box.replaceChildren(header, ...sets.map((_, i) => {
     const row = make("div", "set");
     const remove = makeButton("del", "✕", () => { sets.splice(i, 1); redraw(); }, `Remove set ${i + 1}`);
     remove.style.visibility = sets.length > 1 ? "" : "hidden";
-    row.append(make("span", "", i + 1), field(i, "reps", "reps"), field(i, "weight", "pounds"), remove);
+    row.append(make("span", "", i + 1), field(i, "reps", timed ? "seconds" : "reps"), field(i, "weight", bodyweight ? "added pounds" : "pounds"), remove);
     return row;
   }), makeButton("link", "+ Add set", () => { sets.push({ ...(sets.at(-1) ?? { reps: 8, weight: null }) }); redraw(); }));
 }
 
-// The sets in the form: 3 sets of 8, starting from last time's weights.
+// The sets in the form: 3 sets of 8 (or 30 seconds for holds), starting from last time's weights.
 let formSets = [];
 function resetFormSets() {
   const type = $("type").value, exercise = $("exercise").value;
   const last = exercise ? setsOf(lastLift() ?? {}) : [];
-  formSets = [0, 1, 2].map((i) => ({ reps: 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
-  renderSets($("form-sets"), formSets, isSide({ type, exercise }));
+  formSets = [0, 1, 2].map((i) => ({ reps: isTimed({ type, exercise }) ? 30 : 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
+  renderSets($("form-sets"), formSets, { type, exercise });
 }
 
 $("muscle-group").addEventListener("change", () => { renderExercises(); resetFormSets(); });
@@ -499,9 +531,12 @@ function renderWorkout() {
   $("edit-fields").hidden = $("edit-cancel").hidden = !editing;
   $("edit-miles-label").hidden = !cardio;
   $("workout-form").hidden = cardio;
-  $("workout-items").hidden = $("workout-total").hidden = cardio;
+  $("workout-items").hidden = cardio;
   $("finish").textContent = editing ? "Save changes" : "Finish and save workout";
-  const showTotal = () => $("workout-total").replaceChildren(labelled("Total weight ", pounds(workoutWeight(items))));
+  const showTotal = () => {
+    $("workout-total").replaceChildren(labelled("Total weight ", pounds(workoutWeight(items))));
+    $("workout-total").hidden = !workoutWeight(items);   // such as a workout of only push-ups
+  };
   showTotal();
   $("workout-items").replaceChildren(...items.map((x, i) => {
     const li = make("li");
@@ -514,7 +549,7 @@ function renderWorkout() {
     );
     if (open) {
       const box = make("div", "sets");
-      renderSets(box, x.setList, x.perSide, () => { storeItems(items); text.textContent = exerciseLine(x); showTotal(); });
+      renderSets(box, x.setList, x, () => { storeItems(items); text.textContent = exerciseLine(x); showTotal(); });
       li.append(box);
     }
     return li;
@@ -527,7 +562,7 @@ function setsAreValid(items) {
   if (bad < 0) return true;
   openItem = bad;
   renderWorkout();
-  alert(`Check the sets for ${items[bad].exercise}: each one needs at least 1 rep, and weight can't be negative.`);
+  alert(`Check the sets for ${items[bad].exercise}: each one needs at least 1 ${isTimed(items[bad]) ? "second" : "rep"}, and weight can't be negative.`);
   return false;
 }
 const workoutType = (items, fallback) => [...new Set(items.map((x) => x.type))].join(" + ") || fallback;
@@ -549,7 +584,7 @@ $("finish").addEventListener("click", () => {
   const details = [
     `${items.length} exercise${items.length === 1 ? "" : "s"}`,
     duration && `${duration} min`,
-    `${pounds(workoutWeight(items))} total`
+    workoutWeight(items) && `${pounds(workoutWeight(items))} total`
   ].filter(Boolean).join(", ");
   if (!confirm(`Save this workout for ${date}?\n${details}${notAdded()}`)) return;
   const formType = $("type").value;
@@ -625,6 +660,7 @@ $("workout-form").addEventListener("submit", (e) => {
   if (isStrength(type)) {
     const exercise = $("exercise").value;
     const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: formSets };
+    if (isTimed(item)) item.timed = true;
     if (type === "Lift") item.muscleGroup = $("muscle-group").value;
     setItems([...getItems(), item]);
     // Ready for the next exercise, keeping the type, date and muscle group.
