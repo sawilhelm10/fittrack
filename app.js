@@ -10,7 +10,7 @@ import {
   collection, addDoc, setDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { starterLifts, starterKettlebell, starterBodyweight, sharedHistory, timedHolds, perSide } from "./lifts.js";
+import { readLiftList } from "./lifts.js";
 import { drawChart } from "./chart.js";
 import { weightTrend } from "./trend.js";
 
@@ -31,9 +31,7 @@ let unsubscribeHeight = null;
 let workouts = [];                // everything logged, newest first
 let weights = [];                 // body weight entries, oldest first, one per date
 let height = null;                // in inches; null until this user has entered it
-let liftGroups = starterLifts;    // muscle group -> exercise names
-let kettlebellNames = starterKettlebell;
-let bodyweightNames = starterBodyweight;
+let liftList = readLiftList();    // the exercises to pick from; the built-in ones until Firestore's arrive
 
 // ---------- Auth ----------
 onAuthStateChanged(auth, (user) => {
@@ -95,27 +93,15 @@ function showSync(name, state) {
   $("sync-status").className = `pill ${text === "synced" ? "synced" : "pending"}`;
 }
 
-// The exercise list is shared by every user: document shared/lifts, field "groups", which maps each
-// muscle group to an array of exercise names. It's edited in the Firebase console; the security
-// rules make it read-only from the app. Until "groups" exists there, the list in lifts.js is used.
-// Kettlebell and bodyweight exercises work the same way, from plain "kettlebell" and "bodyweight"
-// arrays in the same document.
-const validNames = (names) => Array.isArray(names) ? names.filter((n) => typeof n === "string" && n.trim()) : [];
-
+// The exercise list is shared by every user: one document, shared/lifts. It's edited in the Firebase
+// console; the security rules make it read-only from the app. It only holds names and settings. What
+// each person logs stays in their own users/{uid} data.
 function startLiftSync() {
   renderGroups();
   unsubscribeLifts = onSnapshot(doc(db, "shared", "lifts"), (snap) => {
-    const groups = {};
-    for (const [group, names] of Object.entries(snap.data()?.groups ?? {})) {
-      const valid = validNames(names);
-      if (valid.length) groups[group] = valid;
-    }
-    liftGroups = Object.keys(groups).length ? groups : starterLifts;
-    const kettlebell = validNames(snap.data()?.kettlebell);
-    kettlebellNames = kettlebell.length ? kettlebell : starterKettlebell;
-    const bodyweight = validNames(snap.data()?.bodyweight);
-    bodyweightNames = bodyweight.length ? bodyweight : starterBodyweight;
+    liftList = readLiftList(snap.data());
     renderGroups();
+    render(auth.currentUser?.uid);   // "per side" and timed settings change how older entries read
   }, (err) => console.error("Couldn't load the lift list:", err));
 }
 
@@ -130,13 +116,13 @@ function fillSelect(select, names) {
 // Each step refreshes the one after it: muscle group -> exercise -> that exercise's history.
 // Kettlebell and Bodyweight skip the muscle group and go straight to their exercises.
 function renderGroups() {
-  fillSelect($("muscle-group"), Object.keys(liftGroups));
+  fillSelect($("muscle-group"), Object.keys(liftList.groups));
   renderExercises();
 }
 function renderExercises() {
-  const ungrouped = { Kettlebell: kettlebellNames, Bodyweight: bodyweightNames }[$("type").value];
+  const ungrouped = { Kettlebell: liftList.kettlebell, Bodyweight: liftList.bodyweight }[$("type").value];
   $("muscle-group").hidden = $("muscle-group").disabled = !!ungrouped;
-  const names = ungrouped ?? liftGroups[$("muscle-group").value] ?? [];
+  const names = ungrouped ?? liftList.groups[$("muscle-group").value] ?? [];
   fillSelect($("exercise"), names);
   $("exercise").hidden = $("exercise").disabled = !names.length;
   renderHistory();
@@ -148,15 +134,15 @@ function renderExercises() {
 const isStrength = (type) => ["Lift", "Kettlebell", "Bodyweight"].includes(type);
 // Lifts logged before muscle groups existed kept their name in liftType.
 const exerciseOf = (x) => x.exercise ?? x.liftType;
-const isSide = (x) => x.perSide ?? !!perSide[x.type]?.includes(exerciseOf(x));
+const isSide = (x) => x.perSide ?? !!liftList.perSide[x.type]?.includes(exerciseOf(x));
 // Which history an exercise belongs to. That's its type, except that exercises listed under both Lift
 // and Bodyweight, like pull-ups, count as Bodyweight wherever they were logged.
 function historyOf(x) {
-  const shared = x.type === "Lift" && sharedHistory.some((n) => n.toLowerCase() === exerciseOf(x)?.toLowerCase());
+  const shared = x.type === "Lift" && liftList.sharedHistory.some((n) => n.toLowerCase() === exerciseOf(x)?.toLowerCase());
   return shared ? "Bodyweight" : x.type;
 }
 // Holds like a plank are timed: the "reps" of each set are seconds.
-const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && timedHolds.includes(exerciseOf(x)));
+const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && liftList.timedHolds.includes(exerciseOf(x)));
 
 // Every exercise has a list of sets, each { reps, weight }. Older ones stored one sets/reps/weight
 // for the whole exercise, so spell those out as a list too.

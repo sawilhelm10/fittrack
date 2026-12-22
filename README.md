@@ -6,11 +6,16 @@
 3. **Build → Firestore Database → Create database** → production mode → pick a US region (e.g. `us-east4`).
 4. Firestore → **Rules** tab: replace everything there with the contents of `firestore.rules` and Publish.
    (That file is the reference copy. Pushing to GitHub does not update the live rules.)
-   The exercise menus work straight away from the starter list in `lifts.js`. To manage the list in
-   Firestore instead, create collection `shared`, document ID `lifts`, with a field `groups` of type
-   *map*: one *array* of *strings* per muscle group. It then replaces the starter list for everyone.
-   Kettlebell exercises work the same way, from a separate field `kettlebell` (an *array* of *strings*),
-   and so do bodyweight exercises, from `bodyweight`.
+   The exercise list is shared by every user, in the Firestore document `shared/lifts`. Edit it in the
+   Firebase console and everyone gets the change, with no code push. Its fields:
+   - `groups` (*map*): one *array* of names per muscle group, for the Lift type
+   - `kettlebell`, `bodyweight` (*arrays*): the names for those types
+   - `perSide` (*map* of `Lift`, `Kettlebell` and `Bodyweight` *arrays*): exercises done one arm or leg at a time
+   - `timedHolds` (*array*): bodyweight exercises measured in seconds
+   - `sharedHistory` (*array*): exercises that share one history between Lift and Bodyweight
+
+   Spell a name exactly the same everywhere it appears, and don't rename one that's in use: history is
+   looked up by name. `lifts.js` has a backup copy, used for any field that's missing.
 5. Project settings (gear) → **Your apps → Web (</>)** → register → copy the config values into `config.js`.
 6. Authentication → Settings → **Authorized domains** → add `YOURNAME.github.io`.
 

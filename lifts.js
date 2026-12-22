@@ -1,5 +1,8 @@
-// The starter exercise list: muscle group -> exercises. The app uses this until shared/lifts in
-// Firestore has a "groups" map of the same shape, and from then on uses that one instead.
+// The live exercise list is in Firestore, in the document shared/lifts, and every user shares it.
+// Edit it there, not here. This built-in copy is only the backup for any part that can't be read
+// from Firestore, like the first time the app opens with no signal.
+
+// Muscle group -> exercises. "groups" in shared/lifts.
 // Keep exercise names stable: each lift's history is looked up by name.
 export const starterLifts = {
   "Chest": [
@@ -38,14 +41,14 @@ export const starterLifts = {
   ]
 };
 
-// The Kettlebell type has its own list with no muscle groups. A "kettlebell" array in shared/lifts replaces it.
+// The Kettlebell type has its own list with no muscle groups. "kettlebell" in shared/lifts.
 export const starterKettlebell = [
   "Two-hand swing", "One-arm swing", "Goblet squat", "Front rack squat", "Clean", "Clean and press", "Clean and jerk",
   "Snatch", "High pull", "Overhead press", "Push press", "Floor press", "Turkish get-up", "Windmill", "Halo",
   "Deadlift", "Single-leg deadlift", "One-arm row", "Gorilla row", "Renegade row", "Lunge", "Thruster", "Figure 8", "Russian twist"
 ];
 
-// So does the Bodyweight type, replaced by a "bodyweight" array.
+// So does the Bodyweight type. "bodyweight" in shared/lifts.
 export const starterBodyweight = [
   "Push-up", "Incline push-up", "Decline push-up", "Diamond push-up", "Wide push-up", "Pike push-up", "Handstand push-up",
   "Pull-up", "Chin-up", "Inverted row", "Chest dip", "Bench dip",
@@ -57,16 +60,17 @@ export const starterBodyweight = [
 
 // Listed under both Lift and Bodyweight, and the same movement in each, so they share one history.
 // Others only share a name: a barbell squat's history shouldn't mix with a bodyweight squat's.
+// "sharedHistory" in shared/lifts.
 export const sharedHistory = [
   "Push-up", "Pull-up", "Chin-up", "Chest dip", "Nordic curl", "Hanging leg raise", "Russian twist"
 ];
 
-// Bodyweight exercises measured in seconds instead of reps.
+// Bodyweight exercises measured in seconds instead of reps. "timedHolds" in shared/lifts.
 export const timedHolds = ["Wall sit", "Plank", "Side plank", "Hollow hold", "L-sit", "Dead hang"];
 
 // Exercises where the weight entered is for one arm or leg. Their weight shows as "per side" and
 // counts twice in the totals. Listed by type, because a barbell overhead press isn't per side.
-// For Bodyweight it's the reps or seconds that are per side.
+// For Bodyweight it's the reps or seconds that are per side. "perSide" in shared/lifts.
 export const perSide = {
   Lift: [
     "Dumbbell bench press", "Incline dumbbell press", "Dumbbell fly", "Cable fly", "Dumbbell row",
@@ -84,3 +88,27 @@ export const perSide = {
     "Single-leg glute bridge", "Single-leg calf raise", "Side plank"
   ]
 };
+
+// Turns the shared/lifts document into the list the app uses, skipping anything that isn't a name.
+const validNames = (names) => names.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim());
+export function readLiftList(data) {
+  // A menu can't be empty, so an empty one falls back too. The settings below can: "none" is a real answer.
+  const menu = (names, starter) => {
+    const valid = Array.isArray(names) ? validNames(names) : [];
+    return valid.length ? valid : starter;
+  };
+  const setting = (names, starter) => (Array.isArray(names) ? validNames(names) : starter);
+  const groups = {};
+  for (const [group, names] of Object.entries(data?.groups ?? {})) {
+    const valid = menu(names, null);
+    if (valid) groups[group] = valid;
+  }
+  return {
+    groups: Object.keys(groups).length ? groups : starterLifts,
+    kettlebell: menu(data?.kettlebell, starterKettlebell),
+    bodyweight: menu(data?.bodyweight, starterBodyweight),
+    sharedHistory: setting(data?.sharedHistory, sharedHistory),
+    timedHolds: setting(data?.timedHolds, timedHolds),
+    perSide: Object.fromEntries(Object.entries(perSide).map(([type, starter]) => [type, setting(data?.perSide?.[type], starter)]))
+  };
+}
