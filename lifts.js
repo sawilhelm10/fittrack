@@ -55,6 +55,12 @@ export const starterBodyweight = [
   "Hanging leg raise", "Russian twist", "Superman", "Mountain climber", "Burpee", "Jumping jack"
 ];
 
+// Listed under both Lift and Bodyweight, and the same movement in each, so they share one history.
+// Others only share a name: a barbell squat's history shouldn't mix with a bodyweight squat's.
+export const sharedHistory = [
+  "Push-up", "Pull-up", "Chin-up", "Chest dip", "Nordic curl", "Hanging leg raise", "Russian twist"
+];
+
 // Bodyweight exercises measured in seconds instead of reps.
 export const timedHolds = ["Wall sit", "Plank", "Side plank", "Hollow hold", "L-sit", "Dead hang"];
 

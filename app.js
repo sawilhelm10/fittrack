@@ -10,7 +10,7 @@ import {
   collection, addDoc, setDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { starterLifts, starterKettlebell, starterBodyweight, timedHolds, perSide } from "./lifts.js";
+import { starterLifts, starterKettlebell, starterBodyweight, sharedHistory, timedHolds, perSide } from "./lifts.js";
 import { drawChart } from "./chart.js";
 import { weightTrend } from "./trend.js";
 
@@ -149,6 +149,12 @@ const isStrength = (type) => ["Lift", "Kettlebell", "Bodyweight"].includes(type)
 // Lifts logged before muscle groups existed kept their name in liftType.
 const exerciseOf = (x) => x.exercise ?? x.liftType;
 const isSide = (x) => x.perSide ?? !!perSide[x.type]?.includes(exerciseOf(x));
+// Which history an exercise belongs to. That's its type, except that exercises listed under both Lift
+// and Bodyweight, like pull-ups, count as Bodyweight wherever they were logged.
+function historyOf(x) {
+  const shared = x.type === "Lift" && sharedHistory.some((n) => n.toLowerCase() === exerciseOf(x)?.toLowerCase());
+  return shared ? "Bodyweight" : x.type;
+}
 // Holds like a plank are timed: the "reps" of each set are seconds.
 const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && timedHolds.includes(exerciseOf(x)));
 
@@ -184,14 +190,14 @@ const pounds = (n) => `${Math.round(n).toLocaleString()} lb`;
 
 // Estimated one rep max from the best set; 0 if there's no weight to go on. The formula needs the whole
 // load, so it doesn't work for bodyweight exercises, where only the added weight is known.
-const oneRepMax = (x) => x.type === "Bodyweight" ? 0 : Math.max(0, ...setsOf(x).map((s) => (s.reps ? (s.weight || 0) * (1 + s.reps / 30) : 0)));
+const oneRepMax = (x) => historyOf(x) === "Bodyweight" ? 0 : Math.max(0, ...setsOf(x).map((s) => (s.reps ? (s.weight || 0) * (1 + s.reps / 30) : 0)));
 
 // "3 × 8 @ 135 lb", "8, 8, 6 @ 135 lb" or "8 @ 135, 6 @ 145 lb", depending on what changed between sets.
 function liftText(x) {
   const sets = setsOf(x);
   if (!sets.length) return "";
   const same = (key) => sets.every((s) => s[key] === sets[0][key]);
-  if (x.type === "Bodyweight") {
+  if (historyOf(x) === "Bodyweight") {
     // "3 × 12", "3 × 30 sec per side" or "3 × 8 + 25 lb", where the weight is what was added
     const reps = (n) => `${n}${isTimed(x) ? " sec" : ""}${isSide(x) ? " per side" : ""}`;
     const added = (s) => (s.weight ? ` + ${s.weight} lb` : "");
@@ -238,9 +244,9 @@ function optionalNumber(id) {
 }
 
 // ---------- History and progress ----------
-// Types are kept apart because some names, like Deadlift, are both a barbell and a kettlebell exercise.
+// Histories are kept apart because some names, like Deadlift, are both a barbell and a kettlebell exercise.
 const isExercise = (x, type, name) =>
-  x.type === type && exerciseOf(x)?.toLowerCase() === name.toLowerCase() && setsOf(x).length > 0;
+  historyOf(x) === historyOf({ type, exercise: name }) && exerciseOf(x)?.toLowerCase() === name.toLowerCase() && setsOf(x).length > 0;
 
 // The latest logged entry for the exercise in the form, or undefined. workouts is newest first.
 function lastLift() {
@@ -288,7 +294,7 @@ function renderHistory() {
       labelled(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
     );
   }
-  if (type === "Bodyweight") {
+  if (historyOf(last) === "Bodyweight") {
     const best = recordOf(progressOf(type, name), "reps");
     box.append(labelled(`Personal record (${best.date}): `, `${best.reps} ${isTimed(last) ? "sec" : "reps"}${side}`));
   }
@@ -299,8 +305,9 @@ function openProgress(type, name) {
   const days = progressOf(type, name);
   if (!days.length) return;
   const side = isSide({ type, exercise: name }) ? " per side" : "";
-  const bodyweight = type === "Bodyweight", timed = isTimed({ type, exercise: name });
-  $("progress-title").textContent = type === "Lift" ? name : `${name} (${type.toLowerCase()})`;
+  const history = historyOf({ type, exercise: name });
+  const bodyweight = history === "Bodyweight", timed = isTimed({ type, exercise: name });
+  $("progress-title").textContent = history === "Lift" ? name : `${name} (${history.toLowerCase()})`;
   const heaviest = recordOf(days, "weight"), strongest = recordOf(days, "oneRepMax"), most = recordOf(days, "reps");
   const weighted = heaviest.weight && !bodyweight;
   $("progress-records").replaceChildren(...(weighted ? [
@@ -326,7 +333,7 @@ $("progress-close").addEventListener("click", () => $("progress").close());
 // ---------- Set rows ----------
 // Draws one row per set of exercise x, editing the sets array in place.
 function renderSets(box, sets, x, onChange) {
-  const side = isSide(x) ? " per side" : "", timed = isTimed(x), bodyweight = x.type === "Bodyweight";
+  const side = isSide(x) ? " per side" : "", timed = isTimed(x), bodyweight = historyOf(x) === "Bodyweight";
   const inputs = { reps: [], weight: [] };
   const redraw = () => { renderSets(box, sets, x, onChange); onChange?.(); };
 
