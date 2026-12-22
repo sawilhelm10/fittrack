@@ -91,14 +91,13 @@ button.icon { padding: 9px; min-width: 44px; line-height: 0; }
 h2 { font-size: .85rem; margin: 0; color: var(--text); letter-spacing: .08em; text-transform: uppercase; }
 #suggest .row { margin: 4px 0 12px; }
 .timer-row { display: flex; align-items: center; gap: 10px; }
-.timer-row + .timer-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .timer-row span { flex: 1; }
 .timer-row strong { font-size: 1.6rem; margin-left: 6px; }
-.timer-row button, .timer-row select { width: auto; }
+.timer-row button { width: auto; }
 
 /* The logbook's printed columns: set, reps, weight */
 .sets { display: flex; flex-direction: column; align-items: flex-start; }
-.set { display: grid; grid-template-columns: 40px 1fr 1fr 44px; align-items: stretch; width: 100%; border-bottom: 1px solid var(--line); }
+.set { display: grid; grid-template-columns: 48px 1fr 1fr 44px; align-items: stretch; width: 100%; border-bottom: 1px solid var(--line); }
 .set > * { border-left: 1px solid var(--line); }
 .set > :first-child { border-left: 0; }
 .set > button:last-child, .set > span:last-child { border-left: 1px solid var(--line); }
@@ -107,6 +106,11 @@ h2 { font-size: .85rem; margin: 0; color: var(--text); letter-spacing: .08em; te
 .set span { display: grid; place-items: center; color: var(--muted); }
 .set.head { border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); }
 .set.head span { font-size: .75rem; padding: 5px 2px; text-align: center; color: var(--text); }
+/* Set numbers to tap when a set is finished: circled in pen, then filled in with a check */
+button.tick { display: grid; place-items: center; width: 48px; padding: 0; background: none; border: 0; border-radius: 0; }
+.tick span { display: grid; place-items: center; width: 34px; height: 34px; border: 2px solid var(--ink); border-radius: 48% 52% 45% 55% / 55% 46% 54% 45%; color: var(--ink); }
+.tick[aria-pressed="true"] span { background: var(--ink); color: #fff; }
+.ticks { display: flex; flex-wrap: wrap; flex-basis: 100%; margin-left: -7px; }
 #history { margin-bottom: 0; line-height: 1.5; }
 
 .feel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); }

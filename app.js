@@ -50,7 +50,7 @@ onAuthStateChanged(auth, (user) => {
   syncState = {};
   ratings = {};
   if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startHeightSync(user.uid); startRatingSync(user.uid); }
-  else { workouts = []; weights = []; height = null; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
+  else { workouts = []; weights = []; height = null; editing = null; shown = PAGE; $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
 
@@ -136,7 +136,7 @@ function renderExercises() {
 }
 
 // ---------- Exercise data ----------
-// These types share the same fields and the timers. "Bodyweight" is exercises like push-ups; the
+// These types share the same fields and the timer. "Bodyweight" is exercises like push-ups; the
 // "Body Weight" type further down is the page for tracking what you weigh.
 const isStrength = (type) => ["Lift", "Kettlebell", "Bodyweight"].includes(type);
 // Lifts logged before muscle groups existed kept their name in liftType.
@@ -152,7 +152,8 @@ function historyOf(x) {
 const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && liftList.timedHolds.includes(exerciseOf(x)));
 
 // Every exercise has a list of sets, each { reps, weight }. Older ones stored one sets/reps/weight
-// for the whole exercise, so spell those out as a list too.
+// for the whole exercise, so spell those out as a list too. In the current workout, a set that's been
+// checked off also has done: true. That's only for keeping track while lifting, so it isn't saved.
 function setsOf(x) {
   if (x.setList) return x.setList;
   if (!x.sets && !x.reps && !x.weight) return [];
@@ -353,6 +354,22 @@ function openProgress(type, name) {
 $("progress-close").addEventListener("click", () => $("progress").close());
 
 // ---------- Set rows ----------
+// The circled set number. Tapping it checks the set off, and tapping again undoes that.
+function tickButton(set, i, onChange) {
+  const button = makeButton("tick", "", () => {
+    if (set.done) delete set.done; else set.done = true;
+    show();
+    onChange?.();
+  }, `Set ${i + 1} done`);
+  const show = () => {
+    button.setAttribute("aria-pressed", !!set.done);
+    button.replaceChildren(make("span", "", set.done ? "✓" : i + 1));
+  };
+  show();
+  return button;
+}
+const withoutTicks = (sets) => sets.map(({ done, ...set }) => set);
+
 // Draws one row per set of exercise x, editing the sets array in place.
 function renderSets(box, sets, x, onChange) {
   const side = isSide(x) ? " per side" : "", timed = isTimed(x), bodyweight = historyOf(x) === "Bodyweight";
@@ -368,11 +385,13 @@ function renderSets(box, sets, x, onChange) {
     });
     input.setAttribute("aria-label", `Set ${i + 1} ${label}`);
     // Changing a set also changes the ones right below it that had the same value, so a new
-    // weight only needs typing once. Worked out on focus, before any digits change.
+    // weight only needs typing once. Worked out on focus, before any digits change. Finished sets
+    // already happened, so correcting one doesn't change the rest, and they aren't changed either.
     let followers = [];
     input.onfocus = () => {
       followers = [];
-      for (let j = i + 1; j < sets.length && sets[j][key] === sets[i][key]; j++) followers.push(j);
+      if (sets[i].done) return;
+      for (let j = i + 1; j < sets.length && sets[j][key] === sets[i][key] && !sets[j].done; j++) followers.push(j);
     };
     input.oninput = () => {
       const n = parseFloat(input.value);
@@ -397,9 +416,9 @@ function renderSets(box, sets, x, onChange) {
     const row = make("div", "set");
     const remove = makeButton("del", "✕", () => { sets.splice(i, 1); redraw(); }, `Remove set ${i + 1}`);
     remove.style.visibility = sets.length > 1 ? "" : "hidden";
-    row.append(make("span", "", i + 1), field(i, "reps", timed ? "seconds" : "reps"), field(i, "weight", bodyweight ? "added pounds" : "pounds"), remove);
+    row.append(editing ? make("span", "", i + 1) : tickButton(sets[i], i, onChange), field(i, "reps", timed ? "seconds" : "reps"), field(i, "weight", bodyweight ? "added pounds" : "pounds"), remove);
     return row;
-  }), makeButton("link", "+ Add set", () => { sets.push({ ...(sets.at(-1) ?? { reps: 8, weight: null }) }); redraw(); }));
+  }), makeButton("link", "+ Add set", () => { sets.push(...withoutTicks([sets.at(-1) ?? { reps: 8, weight: null }])); redraw(); }));
 }
 
 // 3 sets of 8 (or 30 seconds for holds), starting from last time's weights.
@@ -433,14 +452,16 @@ function setFormDifficulty(level) {
   $("form-difficulty").replaceChildren(difficultyPicker(level, setFormDifficulty));
 }
 
-// "Felt easy last time", with a button that swaps in the sets to try instead. Empty if it felt normal.
+// "Felt easy last time", with a button that swaps in the sets to try instead, leaving any that are
+// already checked off. Empty if it felt normal.
 function feltNote(last, sets, onAccept) {
   if (!last?.difficulty) return [];
   const note = make("div", "felt", `Felt ${last.difficulty.toLowerCase()} last time`);
   const history = historyOf(last);
   const next = nextSets(setsOf(last), last.difficulty, isTimed(last) ? "timed" : history === "Lift" ? "lift" : history.toLowerCase());
-  const same = next && next.length === sets.length && next.every((s, i) => s.reps === sets[i].reps && s.weight === sets[i].weight);
-  if (next && !same) note.append(makeButton("try", `Try ${liftText({ ...last, setList: next })}`, () => onAccept(next)));
+  const remaining = () => { const done = sets.filter((s) => s.done); return [...done, ...next.slice(done.length)]; };
+  const same = next && remaining().length === sets.length && remaining().every((s, i) => s.reps === sets[i].reps && s.weight === sets[i].weight);
+  if (next && !same) note.append(makeButton("try", `Try ${liftText({ ...last, setList: next })}`, () => onAccept(remaining())));
   return [note];
 }
 
@@ -571,6 +592,7 @@ function updateTimer() {
   $("timer-discard").hidden = !start;
   $("timer").hidden = !start && !isStrength($("type").value);
   showElapsed();
+  updateScreenLock();
   renderWorkout();
 }
 function showElapsed() {
@@ -588,64 +610,22 @@ $("timer-discard").addEventListener("click", () => {
   updateTimer();
 });
 
-// ---------- Rest timer ----------
-// A web app can't sound an alert while the phone is locked, so this keeps the screen on while resting.
-let restEnd = null, restTick = null, sound = null, screenLock = null;
-$("rest-length").value = localStorage.getItem("restLength") ?? "90";
-$("rest-length").addEventListener("change", () => {
-  localStorage.setItem("restLength", $("rest-length").value);
-  if (!restEnd) showRest();
-});
-$("rest-button").addEventListener("click", () => (restEnd ? stopRest() : startRest()));
-
-function startRest() {
-  restEnd = Date.now() + Number($("rest-length").value) * 1000;
-  clearInterval(restTick);
-  restTick = setInterval(showRest, 250);
-  // Browsers only allow sound that was set up during a tap, which this always is.
-  try { sound ??= new AudioContext(); sound.resume(); } catch { /* no sound available */ }
-  navigator.wakeLock?.request("screen").then((lock) => {
-    screenLock?.release();
-    screenLock = lock;
-    if (!restEnd) stopRest();
-  }, () => {});
-  showRest();
+// The screen stays on while the workout clock is running. The phone drops the lock whenever the app
+// goes to the background, so ask again on coming back. It can also say no, such as when it wants a
+// tap first, so every tap checks too.
+let screenLock = null, askingForLock = false;
+async function updateScreenLock() {
+  const wanted = () => !!timerStart() && document.visibilityState === "visible";
+  if (!wanted()) { screenLock?.release(); screenLock = null; return; }
+  if (askingForLock || (screenLock && !screenLock.released)) return;
+  askingForLock = true;
+  try { screenLock = await navigator.wakeLock?.request("screen") ?? null; }
+  catch { screenLock = null; }
+  askingForLock = false;
+  if (!wanted()) updateScreenLock();   // the clock was stopped while waiting for the answer
 }
-function stopRest() {
-  restEnd = null;
-  clearInterval(restTick);
-  screenLock?.release();
-  screenLock = null;
-  showRest();
-}
-function showRest() {
-  const left = restEnd && Math.ceil((restEnd - Date.now()) / 1000);
-  if (restEnd && left <= 0) {
-    if (left > -3) beep();   // stay quiet if it ran out while the app was in the background
-    stopRest();
-    $("rest-clock").textContent = "Done";
-    return;
-  }
-  $("rest-clock").textContent = clockText(restEnd ? left : Number($("rest-length").value));
-  $("rest-button").textContent = restEnd ? "Stop" : "Rest";
-}
-function beep() {
-  if (!sound) return;
-  // iPhones mute web sounds on silent unless the page says it's playing media, like a music app does.
-  // That can interrupt the user's own music, so only claim it for the beep itself.
-  if (navigator.audioSession) {
-    navigator.audioSession.type = "playback";
-    setTimeout(() => { navigator.audioSession.type = "auto"; }, 1500);
-  }
-  sound.resume();
-  for (const delay of [0.3, 0.6, 0.9]) {         // a short wait lets the phone make the switch
-    const tone = sound.createOscillator();
-    tone.frequency.value = 880;
-    tone.connect(sound.destination);
-    tone.start(sound.currentTime + delay);
-    tone.stop(sound.currentTime + delay + 0.15);
-  }
-}
+document.addEventListener("visibilitychange", updateScreenLock);
+document.addEventListener("click", updateScreenLock);
 
 // ---------- Current workout (the buffer) ----------
 // Exercises wait here until the whole workout is saved as one entry. Like the timer, it's kept on
@@ -680,8 +660,12 @@ function renderWorkout() {
   $("workout-items").hidden = cardio;
   $("finish").textContent = editing ? "Save changes" : "Finish and save workout";
   const showTotal = () => {
-    $("workout-total").replaceChildren(labelled("Total weight ", pounds(workoutWeight(items))));
-    $("workout-total").hidden = !workoutWeight(items);   // such as a workout of only push-ups
+    const sets = items.flatMap((x) => x.setList);
+    $("workout-total").replaceChildren(
+      ...(!editing && sets.length ? [labelled("Sets done ", `${sets.filter((s) => s.done).length} of ${sets.length}`)] : []),
+      ...(workoutWeight(items) ? [labelled("Total weight ", pounds(workoutWeight(items)))] : [])   // none for only push-ups
+    );
+    $("workout-total").hidden = !$("workout-total").children.length;
   };
   showTotal();
   $("workout-items").replaceChildren(...items.map((x, i) => {
@@ -694,6 +678,12 @@ function renderWorkout() {
       makeButton("link", open ? "Done" : "Edit", () => { openItem = open ? null : i; renderWorkout(); }, `${open ? "Finish editing" : "Edit"} ${x.exercise}`),
       makeButton("del", "✕", () => setItems(items.filter((_, j) => j !== i)), `Remove ${x.exercise}`)
     );
+    // With the sets open, their rows have the same circles.
+    if (!editing && !open) {
+      const ticks = make("div", "ticks");
+      ticks.append(...x.setList.map((set, n) => tickButton(set, n, () => { storeItems(items); showTotal(); })));
+      li.append(ticks);
+    }
     const tools = make("div", "tools");
     tools.append(difficultyPicker(x.difficulty, (level) => {
       if (level) x.difficulty = level; else delete x.difficulty;
@@ -714,9 +704,17 @@ function renderWorkout() {
   }));
 }
 
+// Which sets get saved: once any set in the workout is checked off, only the checked ones. If none
+// are, they all count, so a workout can still be logged afterwards without checking anything off.
+function savedSets(items) {
+  const ticking = items.some((x) => x.setList.some((s) => s.done));
+  return (x) => (ticking ? x.setList.filter((s) => s.done) : x.setList);
+}
+
 // Checks sets edited inside the card, which the form's own checks don't cover.
 function setsAreValid(items) {
-  const bad = items.findIndex((x) => x.setList.some((s) => !(s.reps >= 1) || s.weight < 0));
+  const saved = savedSets(items);
+  const bad = items.findIndex((x) => saved(x).some((s) => !(s.reps >= 1) || s.weight < 0));
   if (bad < 0) return true;
   openItem = bad;
   renderWorkout();
@@ -733,9 +731,14 @@ $("finish").addEventListener("click", () => {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   if (editing) { saveEdit(uid); return; }
-  const items = getBuffer();
+  const planned = getBuffer();
   const start = timerStart();
-  if ((!items.length && !start) || !setsAreValid(items)) return;
+  if ((!planned.length && !start) || !setsAreValid(planned)) return;
+  const saved = savedSets(planned);
+  const items = planned.map((x) => ({ ...x, setList: withoutTicks(saved(x)) })).filter((x) => x.setList.length);
+  const skipped = planned.filter((x) => saved(x).length < x.setList.length)
+    .map((x) => `${x.exercise}: ${x.setList.length - saved(x).length} of ${x.setList.length} sets`);
+  const leftOut = skipped.length ? `\n\nNot checked off, so these won't be saved:\n${skipped.join("\n")}` : "";
   const duration = start ? Math.max(1, Math.round((Date.now() - start) / 60000)) : null;
   // A timed workout that runs past midnight belongs to the day it started, unless another date was picked.
   const date = start && $("date").value === today() ? localDate(new Date(start)) : $("date").value || today();
@@ -744,14 +747,13 @@ $("finish").addEventListener("click", () => {
     duration && `${duration} min`,
     workoutWeight(items) && `${pounds(workoutWeight(items))} total`
   ].filter(Boolean).join(", ");
-  if (!confirm(`Save this workout for ${date}?\n${details}${notAdded()}`)) return;
+  if (!confirm(`Save this workout for ${date}?\n${details}${leftOut}${notAdded()}`)) return;
   const formType = $("type").value;
   saveWorkout(uid, {
     type: workoutType(items, isStrength(formType) ? formType : "Lift"), date, duration, exercises: items.map(copyExercise), notes: ""
   });
   localStorage.removeItem(timerKey());
   setItems([]);
-  stopRest();
   $("date").value = today();
   updateTimer();
 });
@@ -817,7 +819,7 @@ $("workout-form").addEventListener("submit", (e) => {
   if (isWeight()) { logWeight(uid); return; }
   if (isStrength(type)) {
     const exercise = $("exercise").value;
-    const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: formSets };
+    const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: editing ? withoutTicks(formSets) : formSets };
     if (isTimed(item)) item.timed = true;
     if (formDifficulty) item.difficulty = formDifficulty;
     if (type === "Lift") item.muscleGroup = $("muscle-group").value;
@@ -826,7 +828,6 @@ $("workout-form").addEventListener("submit", (e) => {
     $("exercise").value = $("notes").value = "";
     resetFormSets();
     renderHistory();
-    if (!editing) startRest();
     return;
   }
   saveWorkout(uid, {
@@ -1047,7 +1048,6 @@ function localDate(d) {
 function today() { return localDate(new Date()); }
 $("date").value = today();
 updateTypeFields();
-showRest();
 
 // iOS often resumes the app instead of relaunching it, so move the date on if it was left at an earlier "today".
 let openedOn = today();
