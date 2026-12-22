@@ -14,6 +14,12 @@
    - `timedHolds` (*array*): bodyweight exercises measured in seconds
    - `sharedHistory` (*array*): exercises that share one history between Lift and Bodyweight
 
+   These are only for suggested workouts:
+   - `kettlebellGroups`, `bodyweightGroups` (*maps* like `groups`): what each of those exercises trains. One
+     that isn't in here still shows in the menus, but is never suggested
+   - `mainLifts` (*map* like `perSide`): the big lifts a suggested workout starts with
+   - `pullShoulders` (*array*): lifts under Shoulders that go with pull workouts instead of push
+
    Spell a name exactly the same everywhere it appears, and don't rename one that's in use: history is
    looked up by name. `lifts.js` has a backup copy, used for any field that's missing.
 5. Project settings (gear) → **Your apps → Web (</>)** → register → copy the config values into `config.js`.

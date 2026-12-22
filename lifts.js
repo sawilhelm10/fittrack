@@ -89,6 +89,48 @@ export const perSide = {
   ]
 };
 
+// The rest is for suggested workouts. Kettlebell and Bodyweight menus have no muscle groups, so these
+// say what each exercise trains. One that isn't listed here is never suggested.
+// "kettlebellGroups" and "bodyweightGroups" in shared/lifts.
+export const kettlebellGroups = {
+  "Chest": ["Floor press"],
+  "Back": ["One-arm row", "Gorilla row", "Renegade row", "High pull"],
+  "Shoulders": ["Overhead press", "Push press", "Clean and press", "Clean and jerk", "Halo"],
+  "Quads": ["Goblet squat", "Front rack squat", "Lunge", "Thruster"],
+  "Hamstrings": ["Deadlift", "Single-leg deadlift"],
+  "Glutes": ["Two-hand swing", "One-arm swing", "Clean", "Snatch"],
+  "Core": ["Turkish get-up", "Windmill", "Figure 8", "Russian twist"]
+};
+export const bodyweightGroups = {
+  "Chest": ["Push-up", "Incline push-up", "Decline push-up", "Wide push-up", "Chest dip"],
+  "Back": ["Pull-up", "Chin-up", "Inverted row", "Dead hang", "Superman"],
+  "Shoulders": ["Pike push-up", "Handstand push-up"],
+  "Triceps": ["Diamond push-up", "Bench dip"],
+  "Quads": [
+    "Squat", "Jump squat", "Pistol squat", "Lunge", "Reverse lunge", "Bulgarian split squat", "Step-up", "Wall sit", "Burpee"
+  ],
+  "Hamstrings": ["Nordic curl"],
+  "Glutes": ["Glute bridge", "Single-leg glute bridge"],
+  "Calves": ["Calf raise", "Single-leg calf raise", "Jumping jack"],
+  "Core": [
+    "Plank", "Side plank", "Hollow hold", "L-sit", "Sit-up", "Crunch", "Bicycle crunch", "Leg raise",
+    "Hanging leg raise", "Russian twist", "Mountain climber"
+  ]
+};
+
+// The big lifts a suggested workout starts with. "mainLifts" in shared/lifts.
+export const mainLifts = {
+  Lift: [
+    "Bench press", "Incline bench press", "Dumbbell bench press", "Overhead press", "Dumbbell shoulder press",
+    "Deadlift", "Barbell row", "Lat pulldown", "Pull-up", "Squat", "Front squat", "Leg press", "Romanian deadlift", "Hip thrust"
+  ],
+  Kettlebell: ["Floor press", "Clean and press", "One-arm row", "Front rack squat", "Deadlift", "Two-hand swing"],
+  Bodyweight: ["Push-up", "Pull-up", "Chin-up", "Squat", "Bulgarian split squat"]
+};
+
+// Lifts listed under Shoulders that go with pull workouts, not push. "pullShoulders" in shared/lifts.
+export const pullShoulders = ["Face pull", "Rear delt fly", "Shrug", "Upright row"];
+
 // Turns the shared/lifts document into the list the app uses, skipping anything that isn't a name.
 const validNames = (names) => names.filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim());
 export function readLiftList(data) {
@@ -98,17 +140,26 @@ export function readLiftList(data) {
     return valid.length ? valid : starter;
   };
   const setting = (names, starter) => (Array.isArray(names) ? validNames(names) : starter);
-  const groups = {};
-  for (const [group, names] of Object.entries(data?.groups ?? {})) {
-    const valid = menu(names, null);
-    if (valid) groups[group] = valid;
-  }
+  const byGroup = (map, starter) => {
+    const groups = {};
+    for (const [group, names] of Object.entries(map ?? {})) {
+      const valid = menu(names, null);
+      if (valid) groups[group] = valid;
+    }
+    return Object.keys(groups).length ? groups : starter;
+  };
+  const byType = (map, starter) =>
+    Object.fromEntries(Object.entries(starter).map(([type, names]) => [type, setting(map?.[type], names)]));
   return {
-    groups: Object.keys(groups).length ? groups : starterLifts,
+    groups: byGroup(data?.groups, starterLifts),
     kettlebell: menu(data?.kettlebell, starterKettlebell),
     bodyweight: menu(data?.bodyweight, starterBodyweight),
     sharedHistory: setting(data?.sharedHistory, sharedHistory),
     timedHolds: setting(data?.timedHolds, timedHolds),
-    perSide: Object.fromEntries(Object.entries(perSide).map(([type, starter]) => [type, setting(data?.perSide?.[type], starter)]))
+    perSide: byType(data?.perSide, perSide),
+    kettlebellGroups: byGroup(data?.kettlebellGroups, kettlebellGroups),
+    bodyweightGroups: byGroup(data?.bodyweightGroups, bodyweightGroups),
+    mainLifts: byType(data?.mainLifts, mainLifts),
+    pullShoulders: setting(data?.pullShoulders, pullShoulders)
   };
 }

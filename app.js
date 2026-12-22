@@ -13,6 +13,7 @@ import { firebaseConfig } from "./config.js";
 import { readLiftList } from "./lifts.js";
 import { drawChart } from "./chart.js";
 import { weightTrend } from "./trend.js";
+import { splits, pickWorkout, pickSwap, nextSets } from "./suggest.js";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -23,14 +24,17 @@ const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
 });
 
+const INK = "#1f3f9e";            // the blue pen, for charts; matches --ink in style.css
 const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 let unsubscribeLifts = null;
 let unsubscribeWeights = null;
 let unsubscribeHeight = null;
+let unsubscribeRatings = null;
 let workouts = [];                // everything logged, newest first
 let weights = [];                 // body weight entries, oldest first, one per date
 let height = null;                // in inches; null until this user has entered it
+let ratings = {};                 // this user's thumbs: exercise key -> 1 (up) or -1 (down)
 let liftList = readLiftList();    // the exercises to pick from; the built-in ones until Firestore's arrive
 
 // ---------- Auth ----------
@@ -42,8 +46,10 @@ onAuthStateChanged(auth, (user) => {
   if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
   if (unsubscribeWeights) { unsubscribeWeights(); unsubscribeWeights = null; }
   if (unsubscribeHeight) { unsubscribeHeight(); unsubscribeHeight = null; }
+  if (unsubscribeRatings) { unsubscribeRatings(); unsubscribeRatings = null; }
   syncState = {};
-  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startHeightSync(user.uid); }
+  ratings = {};
+  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startHeightSync(user.uid); startRatingSync(user.uid); }
   else { workouts = []; weights = []; height = null; editing = null; shown = PAGE; stopRest(); $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
@@ -76,6 +82,7 @@ function startSync(uid) {
     workouts.sort((a, b) => b.date.localeCompare(a.date) || loggedAt(b) - loggedAt(a));
     render(uid);
     renderHistory();
+    if (openItem === null) renderWorkout();   // its "felt hard last time" notes; not while sets are being typed in
     showSync("workouts", snap.metadata);
   }, (err) => {
     showSync("workouts", { failed: true });
@@ -83,7 +90,7 @@ function startSync(uid) {
   });
 }
 
-// Workouts, body weight and height sync separately, so "synced" has to mean all of them are.
+// Workouts, body weight, height and ratings sync separately, so "synced" has to mean all of them are.
 let syncState = {};
 function showSync(name, state) {
   syncState[name] = state;
@@ -164,6 +171,7 @@ function copyExercise(x) {
     type: x.type, exercise: exerciseOf(x) ?? "Unnamed lift", perSide: isSide(x), notes: x.notes ?? "",
     setList: setsOf(x).map((s) => ({ ...s })),
     ...(isTimed(x) && { timed: true }),
+    ...(x.difficulty && { difficulty: x.difficulty }),   // "Easy" or "Hard"; Normal isn't stored
     ...(x.muscleGroup && { muscleGroup: x.muscleGroup })   // Firestore rejects undefined values
   };
 }
@@ -200,7 +208,8 @@ function liftText(x) {
 // "Bench press · 3 × 8 @ 135 lb · 3,240 lb total"
 function exerciseLine(x) {
   const total = totalWeight(x);
-  const line = [exerciseOf(x), liftText(x), total && `${pounds(total)} total`].filter(Boolean).join(" · ");
+  const line = [exerciseOf(x), liftText(x), total && `${pounds(total)} total`,
+    x.difficulty && `felt ${x.difficulty.toLowerCase()}`].filter(Boolean).join(" · ");
   return x.notes ? `${line} — ${x.notes}` : line;
 }
 
@@ -218,9 +227,30 @@ function makeButton(className, text, onclick, label) {
   if (label) button.setAttribute("aria-label", label);
   return button;
 }
+// Pen-stroke icons, drawn as SVG so they look the same on every phone.
+const icons = {
+  thumb: "M7 21H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 11h3m0 10V11l4-8.5a3 3 0 0 1 3 3V9h5.5a2 2 0 0 1 2 2.3l-1.3 8a2 2 0 0 1-2 1.7Z",
+  swap: "M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"
+};
+function iconButton(name, onclick, label) {
+  const button = makeButton("icon", "", onclick, label);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", icons[name]);
+  svg.append(path);
+  button.append(svg);
+  return button;
+}
 function labelled(label, value) {
   const div = make("div");
   div.append(label, make("strong", "", value));
+  return div;
+}
+// The same, with the value circled in red pen.
+function record(label, value) {
+  const div = labelled(label, value);
+  div.lastChild.className = "record";
   return div;
 }
 // Reads an optional number field: blank becomes null.
@@ -234,9 +264,8 @@ function optionalNumber(id) {
 const isExercise = (x, type, name) =>
   historyOf(x) === historyOf({ type, exercise: name }) && exerciseOf(x)?.toLowerCase() === name.toLowerCase() && setsOf(x).length > 0;
 
-// The latest logged entry for the exercise in the form, or undefined. workouts is newest first.
-function lastLift() {
-  const type = $("type").value, name = $("exercise").value;
+// The latest logged entry for an exercise (the one in the form, unless told otherwise), or undefined. workouts is newest first.
+function lastLift(type = $("type").value, name = $("exercise").value) {
   for (const w of workouts) {
     const match = exercisesOf(w).findLast((x) => isExercise(x, type, name));
     if (match) return { ...match, date: w.date };
@@ -270,21 +299,28 @@ function renderHistory() {
   box.hidden = !name;
   if (!name) return;
   const last = lastLift();
-  if (!last) { box.textContent = "No history for this exercise yet"; return; }
+  if (!last) { box.replaceChildren("No history for this exercise yet", thumbs({ type, exercise: name })); return; }
   const side = isSide(last) ? " per side" : "";
-  box.replaceChildren(labelled(`Last time (${last.date}): `, liftText(last)));
+  box.replaceChildren(
+    labelled(`Last time (${last.date}): `, liftText(last)),
+    ...feltNote(last, formSets, (sets) => {
+      formSets = sets;
+      renderSets($("form-sets"), formSets, { type, exercise: name });
+      renderHistory();
+    })
+  );
   if (oneRepMax(last)) {
     const best = recordOf(progressOf(type, name), "oneRepMax");
     box.append(
       labelled("Estimated one rep max: ", pounds(oneRepMax(last)) + side),
-      labelled(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
+      record(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
     );
   }
   if (historyOf(last) === "Bodyweight") {
     const best = recordOf(progressOf(type, name), "reps");
-    box.append(labelled(`Personal record (${best.date}): `, `${best.reps} ${isTimed(last) ? "sec" : "reps"}${side}`));
+    box.append(record(`Personal record (${best.date}): `, `${best.reps} ${isTimed(last) ? "sec" : "reps"}${side}`));
   }
-  box.append(makeButton("link", "See progress", () => openProgress(type, name)));
+  box.append(makeButton("link", "See progress", () => openProgress(type, name)), thumbs({ type, exercise: name }));
 }
 
 function openProgress(type, name) {
@@ -297,11 +333,11 @@ function openProgress(type, name) {
   const heaviest = recordOf(days, "weight"), strongest = recordOf(days, "oneRepMax"), most = recordOf(days, "reps");
   const weighted = heaviest.weight && !bodyweight;
   $("progress-records").replaceChildren(...(weighted ? [
-    labelled(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side),
-    labelled(`Heaviest set (${heaviest.date}): `, `${heaviest.weight} lb${side}`)
+    record(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side),
+    record(`Heaviest set (${heaviest.date}): `, `${heaviest.weight} lb${side}`)
   ] : [
-    labelled(`${timed ? "Longest hold" : "Most reps in a set"} (${most.date}): `, `${most.reps}${timed ? " sec" : ""}${bodyweight ? side : ""}`),
-    ...(heaviest.weight ? [labelled(`Most added weight (${heaviest.date}): `, `${heaviest.weight} lb`)] : [])
+    record(`${timed ? "Longest hold" : "Most reps in a set"} (${most.date}): `, `${most.reps}${timed ? " sec" : ""}${bodyweight ? side : ""}`),
+    ...(heaviest.weight ? [record(`Most added weight (${heaviest.date}): `, `${heaviest.weight} lb`)] : [])
   ]));
   $("progress-days").replaceChildren(...[...days].reverse().map((d) => labelled(`${d.date}: `, d.text)));
   $("progress").showModal();   // open first, so the chart can measure its width
@@ -309,10 +345,10 @@ function openProgress(type, name) {
   const points = weighted ? days.filter((d) => d.oneRepMax) : days;
   if (points.length < 2) $("progress-chart").textContent = "Log this on another day to see a chart.";
   else if (weighted) drawChart($("progress-chart"), points, [
-    { key: "oneRepMax", label: "One rep max", color: "#4169e1" },
-    { key: "weight", label: "Heaviest set", color: "#c2570c" }
+    { key: "oneRepMax", label: "One rep max", color: INK, circle: true },
+    { key: "weight", label: "Heaviest set", color: "#4a4a4a", circle: true }
   ], " lb");
-  else drawChart($("progress-chart"), points, [{ key: "reps", label: timed ? "Longest hold" : "Most reps", color: "#4169e1" }], timed ? " sec" : "");
+  else drawChart($("progress-chart"), points, [{ key: "reps", label: timed ? "Longest hold" : "Most reps", color: INK, circle: true }], timed ? " sec" : "");
 }
 $("progress-close").addEventListener("click", () => $("progress").close());
 
@@ -366,13 +402,127 @@ function renderSets(box, sets, x, onChange) {
   }), makeButton("link", "+ Add set", () => { sets.push({ ...(sets.at(-1) ?? { reps: 8, weight: null }) }); redraw(); }));
 }
 
-// The sets in the form: 3 sets of 8 (or 30 seconds for holds), starting from last time's weights.
-let formSets = [];
+// 3 sets of 8 (or 30 seconds for holds), starting from last time's weights.
+function startingSets(type, exercise) {
+  const last = exercise ? setsOf(lastLift(type, exercise) ?? {}) : [];
+  return [0, 1, 2].map((i) => ({ reps: isTimed({ type, exercise }) ? 30 : 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
+}
+let formSets = [], formDifficulty;
 function resetFormSets() {
   const type = $("type").value, exercise = $("exercise").value;
-  const last = exercise ? setsOf(lastLift() ?? {}) : [];
-  formSets = [0, 1, 2].map((i) => ({ reps: isTimed({ type, exercise }) ? 30 : 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
+  formSets = startingSets(type, exercise);
   renderSets($("form-sets"), formSets, { type, exercise });
+  setFormDifficulty();
+}
+
+// ---------- Difficulty ----------
+// Easy, Normal or Hard for a whole exercise. Normal is stored as nothing at all.
+function difficultyPicker(current, onPick) {
+  const box = make("div", "difficulty");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "How did it feel?");
+  box.append(...["Easy", "Normal", "Hard"].map((level) => {
+    const button = makeButton("choice", level, () => onPick(level === "Normal" ? undefined : level));
+    button.setAttribute("aria-pressed", level === (current ?? "Normal"));
+    return button;
+  }));
+  return box;
+}
+function setFormDifficulty(level) {
+  formDifficulty = level;
+  $("form-difficulty").replaceChildren(difficultyPicker(level, setFormDifficulty));
+}
+
+// "Felt easy last time", with a button that swaps in the sets to try instead. Empty if it felt normal.
+function feltNote(last, sets, onAccept) {
+  if (!last?.difficulty) return [];
+  const note = make("div", "felt", `Felt ${last.difficulty.toLowerCase()} last time`);
+  const history = historyOf(last);
+  const next = nextSets(setsOf(last), last.difficulty, isTimed(last) ? "timed" : history === "Lift" ? "lift" : history.toLowerCase());
+  const same = next && next.length === sets.length && next.every((s, i) => s.reps === sets[i].reps && s.weight === sets[i].weight);
+  if (next && !same) note.append(makeButton("try", `Try ${liftText({ ...last, setList: next })}`, () => onAccept(next)));
+  return [note];
+}
+
+// ---------- Thumbs up and down ----------
+// Kept in users/{uid}/settings/ratings, so they're private and follow the user to every device.
+const ratingsRef = (uid) => doc(db, "users", uid, "settings", "ratings");
+// Goes by history, so a pull-up has one rating whichever type it's picked from.
+const ratingKey = (x) => `${historyOf(x)}: ${x.exercise}`;
+
+function startRatingSync(uid) {
+  unsubscribeRatings = onSnapshot(ratingsRef(uid), { includeMetadataChanges: true }, (snap) => {
+    const saved = snap.data()?.ratings ?? {};
+    // Only redraw for a new rating, so a sync update can't interrupt typing in a set.
+    if (Object.keys({ ...saved, ...ratings }).some((key) => saved[key] !== ratings[key])) {
+      ratings = saved;
+      renderHistory();
+      renderWorkout();
+    }
+    showSync("ratings", snap.metadata);
+  }, (err) => {
+    showSync("ratings", { failed: true });
+    console.error(err);
+  });
+}
+
+// Tapping the thumb that's already on takes the rating off again.
+function thumbs(x) {
+  const key = ratingKey(x), box = make("span", "thumbs");
+  for (const [value, word] of [[1, "more"], [-1, "less"]]) {
+    const on = ratings[key] === value;
+    const button = iconButton("thumb", () => {
+      // merge changes this one rating and leaves the others alone. Not awaited, for the same reason as saveWorkout.
+      setDoc(ratingsRef(auth.currentUser.uid), { ratings: { [key]: on ? 0 : value } }, { merge: true })
+        .catch((err) => alert("Save failed: " + err.message));
+    }, `Suggest ${x.exercise} ${word} often`);
+    button.setAttribute("aria-pressed", on);
+    if (value < 0) button.classList.add("down");
+    box.append(button);
+  }
+  return box;
+}
+
+// ---------- Suggested workouts ----------
+$("split").append(...Object.keys(splits).map((name) => new Option(name, name)));
+$("split-count").append(...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => new Option(`${n} exercises`, n)));
+$("split-count").value = localStorage.getItem("suggestCount") ?? "5";
+$("split-count").addEventListener("change", () => localStorage.setItem("suggestCount", $("split-count").value));
+
+// How likely each exercise is to be suggested: thumbs count, and so does being in the last two workouts.
+function suggestionWeight() {
+  const recent = new Set(workouts.filter((w) => exercisesOf(w).length).slice(0, 2)
+    .flatMap(exercisesOf).map((x) => ratingKey({ type: x.type, exercise: exerciseOf(x) })));
+  return (x) => {
+    const key = ratingKey(x);
+    return ({ 1: 3, [-1]: 0.1 }[ratings[key]] ?? 1) * (recent.has(key) ? 0.2 : 1);
+  };
+}
+// Turns a pick into an exercise for the current workout. "suggested" is what the swap button needs; it isn't saved.
+const suggestedItem = (split, { type, exercise, group }) => ({
+  ...copyExercise({ type, exercise, setList: startingSets(type, exercise), ...(type === "Lift" && { muscleGroup: group }) }),
+  suggested: { split, group }
+});
+
+$("split-fill").addEventListener("click", () => {
+  const split = $("split").value;
+  if (!split) { $("split").focus(); return; }
+  if (editing) { alert("Save or cancel your edits first."); return; }
+  const current = getBuffer();
+  if (current.length && !confirm(`Add these to the ${current.length} already in your current workout?`)) return;
+  const picked = pickWorkout({
+    list: liftList, split, count: Number($("split-count").value), weight: suggestionWeight(), taken: current.map((x) => x.exercise)
+  });
+  setItems([...current, ...picked.map((x) => suggestedItem(split, x))]);
+  $("split").value = "";
+  $("workout").scrollIntoView({ behavior: "smooth" });
+});
+
+function swapItem(items, i) {
+  const { split, group } = items[i].suggested;
+  const pick = pickSwap({ list: liftList, split, group, weight: suggestionWeight(), taken: items.map((x) => x.exercise) });
+  if (!pick) { alert(`There are no other ${group.toLowerCase()} exercises to swap in.`); return; }
+  setItems(items.map((x, j) => (j === i ? suggestedItem(split, pick) : x)));
 }
 
 $("muscle-group").addEventListener("change", () => { renderExercises(); resetFormSets(); });
@@ -386,6 +536,8 @@ function updateTypeFields() {
   $("weight-page").hidden = !weight;
   $("weight-fields").hidden = $("weight-fields").disabled = !weight;
   $("lift-fields").hidden = $("lift-fields").disabled = !strength;
+  $("form-feel").hidden = !strength;
+  $("suggest").hidden = !strength;
   $("other-fields").hidden = $("other-fields").disabled = strength || weight;
   $("submit").textContent = strength ? "Add to workout" : weight ? "Log weight" : "Log workout";
   renderExercises();
@@ -502,7 +654,8 @@ function beep() {
 let editing = null;     // { workout, items }, where items is null for Other and for older runs, rides and swims
 let openItem = null;    // which exercise in the card has its sets showing
 const bufferKey = () => `workoutBuffer:${auth.currentUser?.uid}`;
-const getBuffer = () => JSON.parse(localStorage.getItem(bufferKey()) ?? "[]").map(copyExercise);
+const getBuffer = () => JSON.parse(localStorage.getItem(bufferKey()) ?? "[]")
+  .map((x) => ({ ...copyExercise(x), ...(x.suggested && { suggested: x.suggested }) }));
 const getItems = () => (editing ? editing.items ?? [] : getBuffer());
 
 function storeItems(items) {
@@ -537,9 +690,21 @@ function renderWorkout() {
     const open = openItem === i;
     li.append(
       text,
+      ...(x.suggested && !editing ? [iconButton("swap", () => swapItem(items, i), `Swap ${x.exercise} for another ${x.suggested.group.toLowerCase()} exercise`)] : []),
       makeButton("link", open ? "Done" : "Edit", () => { openItem = open ? null : i; renderWorkout(); }, `${open ? "Finish editing" : "Edit"} ${x.exercise}`),
       makeButton("del", "✕", () => setItems(items.filter((_, j) => j !== i)), `Remove ${x.exercise}`)
     );
+    const tools = make("div", "tools");
+    tools.append(difficultyPicker(x.difficulty, (level) => {
+      if (level) x.difficulty = level; else delete x.difficulty;
+      storeItems(items);
+      renderWorkout();
+    }));
+    if (!editing) {
+      tools.append(thumbs(x));
+      li.append(...feltNote(lastLift(x.type, x.exercise), x.setList, (sets) => { x.setList = sets; storeItems(items); renderWorkout(); }));
+    }
+    li.append(tools);
     if (open) {
       const box = make("div", "sets");
       renderSets(box, x.setList, x, () => { storeItems(items); text.textContent = exerciseLine(x); showTotal(); });
@@ -582,7 +747,7 @@ $("finish").addEventListener("click", () => {
   if (!confirm(`Save this workout for ${date}?\n${details}${notAdded()}`)) return;
   const formType = $("type").value;
   saveWorkout(uid, {
-    type: workoutType(items, isStrength(formType) ? formType : "Lift"), date, duration, exercises: items, notes: ""
+    type: workoutType(items, isStrength(formType) ? formType : "Lift"), date, duration, exercises: items.map(copyExercise), notes: ""
   });
   localStorage.removeItem(timerKey());
   setItems([]);
@@ -595,8 +760,8 @@ $("finish").addEventListener("click", () => {
 function repeatWorkout(w) {
   if (editing) { alert("Save or cancel your edits first."); return; }
   const current = getBuffer();
-  // Last time's notes were about that day, so they're left behind.
-  const items = exercisesOf(w).filter((x) => exerciseOf(x)).map((x) => ({ ...copyExercise(x), notes: "" }));
+  // Last time's notes and difficulty were about that day, so they're left behind.
+  const items = exercisesOf(w).filter((x) => exerciseOf(x)).map((x) => ({ ...copyExercise(x), notes: "", difficulty: undefined })).map(copyExercise);
   if (current.length && !confirm(`Add these to the ${current.length} already in your current workout?`)) return;
   setItems([...current, ...items]);
   $("workout").scrollIntoView({ behavior: "smooth" });
@@ -654,6 +819,7 @@ $("workout-form").addEventListener("submit", (e) => {
     const exercise = $("exercise").value;
     const item = { type, exercise, perSide: isSide({ type, exercise }), notes, setList: formSets };
     if (isTimed(item)) item.timed = true;
+    if (formDifficulty) item.difficulty = formDifficulty;
     if (type === "Lift") item.muscleGroup = $("muscle-group").value;
     setItems([...getItems(), item]);
     // Ready for the next exercise, keeping the type, date and muscle group.
@@ -797,9 +963,9 @@ function renderWeightCharts() {
   if (weights.length < 2) box.replaceChildren();
   // The chart is drawn to fit its box, which has no width while the page is hidden.
   else if (box.clientWidth) {
-    drawChart(box, weights, [{ key: "weight", label: "Weight", color: "#4169e1", decimals: 1 }], " lb");
+    drawChart(box, weights, [{ key: "weight", label: "Weight", color: INK, decimals: 1 }], " lb");
     if (height) drawChart(bmiBox, weights.map((w) => ({ date: w.date, bmi: bmi(w.weight, height) })),
-      [{ key: "bmi", label: "BMI", color: "#4169e1", decimals: 1, describe: (n) => bmiBand(n).name }], "", bmiBands);
+      [{ key: "bmi", label: "BMI", color: INK, decimals: 1, describe: (n) => bmiBand(n).name }], "", bmiBands);
   }
 }
 window.addEventListener("resize", renderWeightCharts);   // such as turning the phone sideways

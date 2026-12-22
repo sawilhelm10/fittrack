@@ -1,91 +1,165 @@
+/* A worn gym logbook. Anything printed in the book (headings, labels, lines) uses --print;
+   anything the user "wrote" uses --hand, in blue pen. */
+@font-face { font-family: "Patrick Hand"; src: url("fonts/patrick-hand.woff2") format("woff2"); font-display: swap; }
 :root {
-  --bg: #fff8d6; --card: #ffffff; --line: #e6dba8; --text: #1f2540; --muted: #5f6478;
-  --accent: #4169e1; /* royal blue */ --danger: #b3261e;
+  --paper: #f6efdc; --line: #b9ab86; --text: #38332a; --muted: #635a48;
+  --ink: #1f3f9e; /* blue pen; INK in app.js is the same color for the charts */
+  --red: #b3261e; --cloth: #26402f;
+  --print: "American Typewriter", Rockwell, "Courier New", Courier, serif;
+  --hand: "Patrick Hand", "Bradley Hand", cursive;
+  --wobbly: 14px 5px 12px 6px / 6px 13px 5px 14px; /* uneven corners, like a box drawn by hand */
   color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--print);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; } /* otherwise .row's display: flex would override the hidden attribute */
+html { background: var(--paper); }
 body {
-  margin: 0; background: var(--bg); color: var(--text);
+  margin: 0; color: var(--text); font-size: .9rem; min-height: 100vh;
   padding: 0 16px calc(env(safe-area-inset-bottom) + 16px);
 }
-/* The blue bar runs up behind the iPhone's status bar, whose clock and battery are white. */
+/* The wear: darkened page edges and a bent corner. It sits behind everything and stays near the
+   edge of the screen, so it's never under the writing. */
+body::before, body::after { content: ""; position: fixed; z-index: -1; pointer-events: none; }
+body::before { inset: 0; box-shadow: inset 0 0 14px 1px #7a5a2470, inset 7px 0 9px -7px #4a351090; }
+body::after {
+  right: 0; bottom: 0; width: 15px; height: 15px;
+  background: linear-gradient(135deg, #cdbd92 0 48%, #8d7a4c 50%, #5b4c2a 52%);
+}
+/* The cloth strip runs up behind the iPhone's status bar, whose clock and battery are white. */
 header {
   display: flex; align-items: center; gap: 10px;
   margin: 0 -16px 16px; padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
-  background: var(--accent); color: #fff;
+  background: var(--cloth); color: #f3e9cc; border-bottom: 4px double #c9b77f;
 }
-h1 { font-size: 1.4rem; margin: 0; flex: 1; }
-.pill { font-size: .75rem; padding: 3px 8px; border-radius: 99px; background: #fff; color: var(--muted); }
+h1 { font-size: 1.3rem; margin: 0; flex: 1; letter-spacing: .06em; text-transform: uppercase; }
+.pill { font-size: .75rem; padding: 3px 8px; border-radius: 2px; background: var(--paper); color: var(--muted); }
 .pill.synced { color: #1b6e3c; }
 .pill.pending { color: #8a5a00; }
+
+/* Signed out, the page is the book's front cover: green cloth, a pasted label and scuffed corners. */
+body:has(#auth-view:not([hidden])) {
+  background:
+    linear-gradient(135deg, #a08a5c 0 16px, transparent 17px), linear-gradient(225deg, #8f7a4e 0 22px, transparent 23px),
+    linear-gradient(45deg, #8f7a4e 0 24px, transparent 25px), linear-gradient(315deg, #a08a5c 0 18px, transparent 19px),
+    linear-gradient(90deg, #14251a 0 9px, #3a5a45 10px 11px, transparent 12px),
+    repeating-linear-gradient(0deg, #ffffff06 0 1px, transparent 1px 3px), var(--cloth);
+  background-attachment: fixed;
+}
+body:has(#auth-view:not([hidden])) header { display: none; }
+body:has(#auth-view:not([hidden]))::before, body:has(#auth-view:not([hidden]))::after { display: none; }
+#auth-view { max-width: 380px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 12vh) 12px 40px; }
+.cover-label, #auth-form { background: var(--paper); box-shadow: 0 1px 4px #0008; }
+.cover-label { text-align: center; padding: 18px; margin-bottom: 28px; outline: 2px solid #6b5c38; outline-offset: -8px; letter-spacing: .14em; text-transform: uppercase; }
+.cover-title { font-size: 1.9rem; font-weight: 700; letter-spacing: .06em; }
+#auth-form { padding: 16px; }
+
 form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .row { display: flex; flex-direction: row; gap: 10px; }
 .row > * { flex: 1; min-width: 0; }
 label { font-size: .8rem; color: var(--muted); }
-label input { margin-top: 4px; }
-input, select, button {
-  font-size: 16px; /* 16px+ stops iOS Safari from zooming on focus */
-  font-family: inherit;
-  padding: 12px; border-radius: 10px; border: 1px solid var(--line);
-  background: var(--card); color: var(--text); width: 100%;
+/* Blanks to fill in: a printed line with handwriting on it. */
+input, select {
+  font: 1.25rem var(--hand); /* must stay 16px or more, or iOS Safari zooms in on focus */
+  width: 100%; min-height: 44px; padding: 8px 6px; color: var(--ink);
+  background-color: transparent; border: 0; border-bottom: 1.5px solid var(--line); border-radius: 0;
 }
+input::placeholder { color: #716750; opacity: 1; }
 select { text-overflow: ellipsis; } /* long names end in … instead of mid-letter */
-input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #4169e166; outline-offset: 1px; }
-button { background: var(--accent); color: #fff; font-weight: 600; border: none; }
-button:active { background: #2f50b8; }
-button.secondary { background: var(--card); color: var(--accent); border: 1px solid var(--accent); }
-button.link { background: none; color: var(--accent); width: auto; padding: 4px; font-weight: 400; }
-header button.link { color: #fff; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; color: var(--muted); }
-.card strong { color: var(--text); }
+option { color: var(--text); background: var(--paper); }
+button {
+  font: 1.2rem var(--hand); width: 100%; min-height: 44px; padding: 8px 12px;
+  background: var(--ink); color: #fff; border: 2px solid var(--ink); border-radius: var(--wobbly);
+}
+button:active { background: #162d73; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid #1f3f9e80; outline-offset: 1px; }
+button.secondary { background: none; color: var(--ink); }
+button.link, button.icon, button.del { background: none; border: 0; color: var(--ink); width: auto; }
+button.link { padding: 4px; text-decoration: underline; text-underline-offset: 3px; }
+header button.link { color: #f3e9cc; }
+button.icon { padding: 9px; min-width: 44px; line-height: 0; }
+.icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.icon.down svg { transform: rotate(180deg); }
+.icon[aria-pressed="true"] svg { fill: #1f3f9e55; stroke-width: 2.4; }
+.del { padding: 6px 8px; min-width: 40px; }
+
+/* Printed boxes on the page */
+.card { border: 1.5px solid var(--line); padding: 12px 14px; margin-bottom: 14px; color: var(--muted); }
+.card strong, dialog strong { font: 1.2rem/1.35 var(--hand); color: var(--ink); }
+.card .record, dialog .record { display: inline-block; padding: 0 10px; border: 2px solid var(--red); border-radius: 48% 52% 45% 55% / 60% 45% 55% 40%; transform: rotate(-1deg); }
+h2 { font-size: .85rem; margin: 0; color: var(--text); letter-spacing: .08em; text-transform: uppercase; }
+#suggest .row { margin: 4px 0 12px; }
 .timer-row { display: flex; align-items: center; gap: 10px; }
 .timer-row + .timer-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .timer-row span { flex: 1; }
-.timer-row strong { font-size: 1.3rem; margin-left: 6px; font-variant-numeric: tabular-nums; } /* digits don't jiggle */
-.timer-row button, .timer-row select { width: auto; padding: 8px 14px; }
-.sets { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.set { display: grid; grid-template-columns: 28px 1fr 1fr 36px; gap: 10px; align-items: center; width: 100%; }
-.set input { padding: 9px 12px; }
-.set span { color: var(--muted); text-align: center; }
-.set.head span { font-size: .8rem; text-align: left; }
+.timer-row strong { font-size: 1.6rem; margin-left: 6px; }
+.timer-row button, .timer-row select { width: auto; }
+
+/* The logbook's printed columns: set, reps, weight */
+.sets { display: flex; flex-direction: column; align-items: flex-start; }
+.set { display: grid; grid-template-columns: 40px 1fr 1fr 44px; align-items: stretch; width: 100%; border-bottom: 1px solid var(--line); }
+.set > * { border-left: 1px solid var(--line); }
+.set > :first-child { border-left: 0; }
+.set > button:last-child, .set > span:last-child { border-left: 1px solid var(--line); }
+.set .del { border-radius: 0; }
+.set input { border-bottom: 0; text-align: center; font-size: 1.4rem; }
+.set span { display: grid; place-items: center; color: var(--muted); }
+.set.head { border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); }
+.set.head span { font-size: .75rem; padding: 5px 2px; text-align: center; color: var(--text); }
 #history { margin-bottom: 0; line-height: 1.5; }
-h2 { font-size: 1rem; margin: 0; color: var(--text); }
+
+.feel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--muted); }
+.difficulty { display: flex; gap: 4px; }
+button.choice { width: auto; padding: 4px 11px; background: none; color: var(--muted); border-color: transparent; }
+button.choice[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
+.tools .difficulty { flex: 1; }
+.thumbs { white-space: nowrap; }
+#history .thumbs { float: right; }
+#history::after { content: ""; display: block; clear: both; }
+.felt { flex-basis: 100%; font: 1.15rem var(--hand); color: var(--red); }
+button.try { width: auto; margin-left: 10px; padding: 4px 12px; font-size: 1.1rem; background: none; color: var(--ink); }
+
 .weight-page .workout-only { display: none; } /* Body Weight has the screen to itself */
 #weight-page { line-height: 1.5; }
 #weight-days li { justify-content: space-between; }
 #height-form { margin: 0; }
 /* The color is a tint with a solid dot, so the text stays dark enough to read on all of them. */
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; color: var(--text); font-weight: 600; }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--wobbly); color: var(--text); font: 1.15rem var(--hand); }
 .badge i { width: 10px; height: 10px; border-radius: 50%; }
-#workout { border: 2px solid var(--accent); }
+#workout { border: 2px solid var(--text); }
 #workout-total { margin: 10px 0; }
 #workout-items .sets { flex-basis: 100%; }
 #edit-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 #edit-cancel { margin-top: 8px; }
-dialog { width: calc(100% - 24px); max-width: 560px; border: none; border-radius: 14px; padding: 16px; color: var(--muted); line-height: 1.5; }
-dialog::backdrop { background: #1f254080; }
-dialog strong { color: var(--text); }
+dialog { width: calc(100% - 24px); max-width: 560px; border: 2px solid var(--text); padding: 16px; background: var(--paper); color: var(--muted); line-height: 1.6; }
+dialog::backdrop { background: #1e1a10a0; }
 dialog details { margin: 10px 0 14px; }
+
+/* Charts are drawn on graph paper */
 .chart { margin-top: 12px; }
-.chart svg { display: block; touch-action: pan-y; } /* drag sideways to move along the line */
-.chart text { font-size: 11px; fill: var(--muted); }
-.chart .grid { stroke: #ececf1; }
-.chart .cursor { stroke: #b9bdcb; }
+.chart svg {
+  display: block; touch-action: pan-y; /* drag sideways to move along the line */
+  background: repeating-linear-gradient(0deg, #6f93b52b 0 1px, transparent 1px 12px), repeating-linear-gradient(90deg, #6f93b52b 0 1px, transparent 1px 12px), #fbf8ee;
+}
+.chart text { font: 11px var(--print); fill: var(--text); paint-order: stroke; stroke: #fbf8ee; stroke-width: 3px; } /* the outline keeps text readable over lines */
+.chart .grid { stroke: #6f93b580; }
+.chart .cursor { stroke: #8b8470; }
+.chart .circle { fill: none; stroke: var(--red); stroke-width: 2; }
 .chart .band { fill-opacity: .16; }
-.chart .band-name { paint-order: stroke; stroke: #fff; stroke-width: 3px; } /* keeps it readable where the line crosses */
-.readout { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .85rem; }
+.readout { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .85rem; align-items: baseline; }
 .readout i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+
 ul { list-style: none; padding: 0; margin: 0; }
 li { display: flex; align-items: center; gap: 10px; }
-#list li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
-#workout-items li { flex-wrap: wrap; border-bottom: 1px solid var(--line); padding: 8px 0; color: var(--text); }
+#list li { border-top: 1px solid var(--line); padding: 12px 2px; }
+#list .main > :first-child, #workout-items .main { font: 1.25rem/1.3 var(--hand); color: var(--ink); }
+#workout-items li { flex-wrap: wrap; border-bottom: 1px solid var(--line); padding: 8px 0; gap: 2px 8px; }
 li .main { flex: 1; min-width: 0; }
-li .detail, .meta { color: var(--muted); font-size: .85rem; margin-top: 3px; }
-li .detail { display: block; background: none; padding: 4px 0; border-radius: 0; font-weight: 400; text-align: left; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.meta { color: var(--muted); font-size: .85rem; margin-top: 3px; }
+#list .meta { font: 1.05rem var(--hand); }
+li .detail { display: block; background: none; border: 0; color: var(--text); padding: 6px 0; min-height: 36px; font-size: 1.1rem; line-height: 1.25; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .actions { display: flex; gap: 18px; margin-top: 4px; }
-.actions .link { padding: 4px 0; font-size: .9rem; }
-.del { background: none; color: var(--accent); width: auto; padding: 6px 8px; }
-.error { color: var(--danger); min-height: 1.2em; margin: 0; }
+.actions .link { padding: 4px 0; }
+.error { color: var(--red); min-height: 1.2em; margin: 0; }

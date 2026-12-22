@@ -3,6 +3,7 @@
 // series: [{ key, label, color, decimals }]. They share one axis, so they must be in the same unit.
 // decimals is how precisely to show the selected value; whole numbers if left out.
 // A series can also have describe, a function that turns a value into a word to show after it.
+// circle: true on a series circles its highest point in red, the first time it was reached.
 // bands: optional [{ name, from, to, color }], shaded behind the lines to show what a value means.
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -28,7 +29,7 @@ function ticksFor(min, max) {
 
 export function drawChart(box, points, series, unit, bands = []) {
   const width = box.clientWidth, height = 200;
-  const left = 38, right = width - 10, top = 10, bottom = height - 24;
+  const left = 38, right = width - 10, top = 14, bottom = height - 24;
   const values = points.flatMap((p) => series.map((s) => p[s.key]));
   const ticks = ticksFor(Math.min(...values), Math.max(...values));
   const times = points.map((p) => Date.parse(p.date));
@@ -61,8 +62,12 @@ export function drawChart(box, points, series, unit, bands = []) {
       points: points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(" "),
       fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round"
     }));
+    if (s.circle) {
+      const all = points.map((p) => p[s.key]), best = all.indexOf(Math.max(...all));
+      svg.append(node("ellipse", { cx: x(best), cy: y(all[best]), rx: 11, ry: 9, class: "circle" }));
+    }
   }
-  const dots = series.map((s) => node("circle", { r: 5, fill: s.color, stroke: "#fff", "stroke-width": 2 }));
+  const dots = series.map((s) => node("circle", { r: 5, fill: s.color, stroke: "#fbf8ee", "stroke-width": 2 }));
   svg.append(...dots);
 
   function select(i) {

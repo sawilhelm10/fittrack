@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>FitTrack</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#4169e1">
+  <meta name="theme-color" content="#26402f">
   <!-- iOS-specific: full-screen launch, status bar style, home screen name/icon -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -21,6 +21,10 @@
   </header>
 
   <section id="auth-view" hidden>
+    <div class="cover-label">
+      <div class="cover-title">FitTrack</div>
+      <div>Training Log</div>
+    </div>
     <form id="auth-form">
       <input type="email" id="email" placeholder="Email" required autocomplete="email">
       <input type="password" id="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
@@ -45,6 +49,17 @@
         </select>
         <button type="button" id="rest-button">Rest</button>
       </div>
+    </div>
+
+    <div id="suggest" class="card workout-only">
+      <h2>Suggested workout</h2>
+      <div class="row">
+        <select id="split" aria-label="Suggested workout">
+          <option value="">Choose one</option>
+        </select>
+        <select id="split-count" aria-label="How many exercises"></select>
+      </div>
+      <button type="button" id="split-fill" class="secondary">Fill in my workout</button>
     </div>
 
     <form id="workout-form">
@@ -73,6 +88,10 @@
         <input type="number" id="weight" aria-label="Body weight in pounds" placeholder="Pounds" min="1" max="1000" step="0.1" inputmode="decimal" required>
       </fieldset>
       <input id="notes" class="workout-only" placeholder="Notes (optional)">
+      <div id="form-feel" class="feel">
+        <span>How did it feel?</span>
+        <div id="form-difficulty"></div>
+      </div>
       <button type="submit" id="submit">Add to workout</button>
     </form>
 
