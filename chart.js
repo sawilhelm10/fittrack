@@ -5,6 +5,7 @@
 // A series can also have describe, a function that turns a value into a word to show after it.
 // circle: true on a series circles its highest point in red, the first time it was reached.
 // bands: optional [{ name, from, to, color }], shaded behind the lines to show what a value means.
+// target: optional { name, value }, a dashed line across the chart. The axis stretches to include it.
 const SVG = "http://www.w3.org/2000/svg";
 
 function node(tag, attrs, text) {
@@ -27,10 +28,11 @@ function ticksFor(min, max) {
   return ticks;
 }
 
-export function drawChart(box, points, series, unit, bands = []) {
+export function drawChart(box, points, series, unit, { bands = [], target } = {}) {
   const width = box.clientWidth, height = 200;
   const left = 38, right = width - 10, top = 14, bottom = height - 24;
   const values = points.flatMap((p) => series.map((s) => p[s.key]));
+  if (target) values.push(target.value);
   const ticks = ticksFor(Math.min(...values), Math.max(...values));
   const times = points.map((p) => Date.parse(p.date));
   const x = (i) => left + 6 + (times[i] - times[0]) / (times.at(-1) - times[0]) * (right - left - 12);
@@ -55,6 +57,12 @@ export function drawChart(box, points, series, unit, bands = []) {
   }
   svg.append(node("text", { x: left, y: height - 6 }, shortDate(points[0].date)));
   svg.append(node("text", { x: right, y: height - 6, "text-anchor": "end" }, shortDate(points.at(-1).date)));
+  if (target) {
+    const at = y(target.value);
+    svg.append(node("line", { x1: left, x2: right, y1: at, y2: at, class: "target" }));
+    // The name sits above the line, or below it at the very top of the chart.
+    svg.append(node("text", { x: left + 6, y: at < top + 16 ? at + 14 : at - 5 }, `${target.name} ${target.value}${unit}`));
+  }
   const cursor = node("line", { y1: top, y2: bottom, class: "cursor" });
   svg.append(cursor);
   for (const s of series) {

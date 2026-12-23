@@ -17,3 +17,21 @@ export function weightTrend(entries) {
   const days = Math.round(day(recent.at(-1)) - day(recent[0]));
   return { change: slope * days, days, count: recent.length, from: recent[0].date, to: recent.at(-1).date };
 }
+
+// Compares the latest entry with a goal: { weight, setOn }, where setOn is the date it was set.
+// Returns null until there's an entry. Otherwise:
+//   left: pounds from the goal; positive means above it, negative below
+//   start: the entry the goal started from, which is the latest one when it was set
+//   percent: how much of the way from start to goal, 0 to 100
+//   reached: true once it's at the goal, or past it on the far side from where it started
+export function goalProgress(entries, goal) {
+  const latest = entries.at(-1);
+  if (!latest) return null;
+  const start = entries.findLast((e) => e.date <= goal.setOn) ?? entries[0];
+  const left = Math.round((latest.weight - goal.weight) * 10) / 10;
+  const total = start.weight - goal.weight;
+  const reached = left === 0 || (total !== 0 && Math.sign(left) !== Math.sign(total));
+  // Rounded down, so it can't say 100% before the goal is reached.
+  const percent = reached ? 100 : total ? Math.max(0, Math.floor((1 - left / total) * 100)) : 0;
+  return { left, start, percent, reached };
+}

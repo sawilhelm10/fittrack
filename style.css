@@ -128,7 +128,7 @@ button.try { width: auto; margin-left: 10px; padding: 4px 12px; font-size: 1.1re
 .weight-page .workout-only { display: none; } /* Body Weight has the screen to itself */
 #weight-page { line-height: 1.5; }
 #weight-days li { justify-content: space-between; }
-#height-form { margin: 0; }
+#height-form, #goal-form { margin: 0; }
 /* The color is a tint with a solid dot, so the text stays dark enough to read on all of them. */
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--wobbly); color: var(--text); font: 1.15rem var(--hand); }
 .badge i { width: 10px; height: 10px; border-radius: 50%; }
@@ -152,6 +152,7 @@ dialog details { margin: 10px 0 14px; }
 .chart .cursor { stroke: #8b8470; }
 .chart .circle { fill: none; stroke: var(--red); stroke-width: 2; }
 .chart .band { fill-opacity: .16; }
+.chart .target { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .readout { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: .85rem; align-items: baseline; }
 .readout i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
 

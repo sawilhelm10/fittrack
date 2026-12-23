@@ -12,7 +12,7 @@ import {
 import { firebaseConfig } from "./config.js";
 import { readLiftList } from "./lifts.js";
 import { drawChart } from "./chart.js";
-import { weightTrend } from "./trend.js";
+import { weightTrend, goalProgress } from "./trend.js";
 import { splits, pickWorkout, pickSwap, nextSets } from "./suggest.js";
 
 const app = initializeApp(firebaseConfig);
@@ -29,11 +29,12 @@ const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 let unsubscribeLifts = null;
 let unsubscribeWeights = null;
-let unsubscribeHeight = null;
+let unsubscribeBody = null;
 let unsubscribeRatings = null;
 let workouts = [];                // everything logged, newest first
 let weights = [];                 // body weight entries, oldest first, one per date
 let height = null;                // in inches; null until this user has entered it
+let goal = null;                  // goal weight: { weight, setOn }; null until this user has set one
 let ratings = {};                 // this user's thumbs: exercise key -> 1 (up) or -1 (down)
 let liftList = readLiftList();    // the exercises to pick from; the built-in ones until Firestore's arrive
 
@@ -45,12 +46,12 @@ onAuthStateChanged(auth, (user) => {
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
   if (unsubscribeLifts) { unsubscribeLifts(); unsubscribeLifts = null; }
   if (unsubscribeWeights) { unsubscribeWeights(); unsubscribeWeights = null; }
-  if (unsubscribeHeight) { unsubscribeHeight(); unsubscribeHeight = null; }
+  if (unsubscribeBody) { unsubscribeBody(); unsubscribeBody = null; }
   if (unsubscribeRatings) { unsubscribeRatings(); unsubscribeRatings = null; }
   syncState = {};
   ratings = {};
-  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startHeightSync(user.uid); startRatingSync(user.uid); }
-  else { workouts = []; weights = []; height = null; editing = null; shown = PAGE; $("sync-status").textContent = "signed out"; }
+  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startBodySync(user.uid); startRatingSync(user.uid); }
+  else { workouts = []; weights = []; height = null; goal = null; editing = null; shown = PAGE; $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
 
@@ -90,7 +91,7 @@ function startSync(uid) {
   });
 }
 
-// Workouts, body weight, height and ratings sync separately, so "synced" has to mean all of them are.
+// Workouts, body weight, height and goal, and ratings sync separately, so "synced" has to mean all of them are.
 let syncState = {};
 function showSync(name, state) {
   syncState[name] = state;
@@ -937,6 +938,20 @@ function trendLines() {
   return [make("strong", "", text), make("div", "meta", `Best fit of your last ${count} entries, ${from} to ${to}`)];
 }
 
+// How the latest weight compares with the goal, like "11.2 lb to lose to reach 170 lb".
+function goalLines() {
+  const progress = goal && goalProgress(weights, goal);
+  if (!progress) return [];
+  const { left, start, percent, reached } = progress;
+  const size = `${Math.abs(left)} lb`;
+  const text = !reached ? `${size} to ${left > 0 ? "lose" : "gain"} to reach ${goal.weight} lb`
+    : left ? `Goal reached! You're ${size} ${left > 0 ? "above" : "below"} ${goal.weight} lb` : `Goal reached! You're at ${goal.weight} lb`;
+  const lines = [make("strong", "", text)];
+  // There's no progress to show until there's a weigh-in after the one the goal started from.
+  if (start !== weights.at(-1) && start.weight !== goal.weight) lines.push(make("div", "meta", `${percent}% of the way from ${start.weight} lb on ${start.date}`));
+  return lines;
+}
+
 function renderWeight() {
   const latest = weights.at(-1);
   $("weight-entries").hidden = !latest;
@@ -944,7 +959,8 @@ function renderWeight() {
   else $("weight-info").replaceChildren(
     labelled(`Latest (${latest.date}): `, `${latest.weight} lb`),
     ...(height ? [bmiLine(bmi(latest.weight, height))] : []),
-    ...trendLines()
+    ...trendLines(),
+    ...goalLines()
   );
   $("weight-days").replaceChildren(...[...weights].reverse().map(({ date, weight }) => {
     const li = make("li");
@@ -962,9 +978,10 @@ function renderWeightCharts() {
   if (weights.length < 2) box.replaceChildren();
   // The chart is drawn to fit its box, which has no width while the page is hidden.
   else if (box.clientWidth) {
-    drawChart(box, weights, [{ key: "weight", label: "Weight", color: INK, decimals: 1 }], " lb");
+    drawChart(box, weights, [{ key: "weight", label: "Weight", color: INK, decimals: 1 }], " lb",
+      { target: goal && { name: "Goal", value: goal.weight } });
     if (height) drawChart(bmiBox, weights.map((w) => ({ date: w.date, bmi: bmi(w.weight, height) })),
-      [{ key: "bmi", label: "BMI", color: INK, decimals: 1, describe: (n) => bmiBand(n).name }], "", bmiBands);
+      [{ key: "bmi", label: "BMI", color: INK, decimals: 1, describe: (n) => bmiBand(n).name }], "", { bands: bmiBands });
   }
 }
 window.addEventListener("resize", renderWeightCharts);   // such as turning the phone sideways
@@ -980,9 +997,10 @@ function logWeight(uid) {
   $("date").value = today();
 }
 
-// ---------- Height and BMI ----------
-// Height is kept once per user, in users/{uid}/settings/body, so it follows them to every device.
-const heightRef = (uid) => doc(db, "users", uid, "settings", "body");
+// ---------- Height, BMI and goal weight ----------
+// Height and goal are kept once per user, in users/{uid}/settings/body, so they follow them to every
+// device. Each is saved with merge, which leaves the other one alone.
+const bodyRef = (uid) => doc(db, "users", uid, "settings", "body");
 const heightText = (inches) => `${Math.floor(inches / 12)} ft ${inches % 12} in`;
 
 // The standard formula for pounds and inches, rounded to one decimal so the category always matches
@@ -1009,15 +1027,19 @@ function bmiLine(value) {
   return line;
 }
 
-function startHeightSync(uid) {
-  unsubscribeHeight = onSnapshot(heightRef(uid), { includeMetadataChanges: true }, (snap) => {
-    const saved = snap.data()?.heightInches ?? null;
-    // Only redraw for a new height, so a sync update can't close the form while it's being filled in.
+function startBodySync(uid) {
+  unsubscribeBody = onSnapshot(bodyRef(uid), { includeMetadataChanges: true }, (snap) => {
+    const { heightInches: saved = null, goalWeight = null, goalSetOn } = snap.data() ?? {};
+    // Only redraw a form for a new value, so a sync update can't close it while it's being filled in.
     if (saved !== height || (!saved && $("height-form").hidden)) { height = saved; showHeightForm(!height); }
+    const newGoal = goalWeight !== (goal?.weight ?? null);
+    goal = goalWeight && { weight: goalWeight, setOn: goalSetOn };
+    if (newGoal || (!goal && $("goal-form").hidden)) showGoalForm(!goal);
+    else if (goal && $("goal-form").hidden) showGoalForm(false);   // its BMI changes with the height
     renderWeight();
-    showSync("height", snap.metadata);
+    showSync("body", snap.metadata);
   }, (err) => {
-    showSync("height", { failed: true });
+    showSync("body", { failed: true });
     console.error(err);
   });
 }
@@ -1036,8 +1058,39 @@ $("height-form").addEventListener("submit", (e) => {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   const heightInches = optionalNumber("height-feet") * 12 + optionalNumber("height-inches");
-  setDoc(heightRef(uid), { heightInches }).catch((err) => alert("Save failed: " + err.message));
+  setDoc(bodyRef(uid), { heightInches }, { merge: true }).catch((err) => alert("Save failed: " + err.message));
   if (heightInches === height) showHeightForm(false);   // nothing new to sync, so close it here
+});
+
+// Shows either the goal form or the saved goal with links to change or remove it.
+function showGoalForm(open) {
+  $("goal-form").hidden = !open;
+  $("goal-saved").hidden = open;
+  $("goal-weight").value = goal?.weight ?? "";
+  if (!goal) return;
+  const goalBmi = height && bmi(goal.weight, height);
+  const actions = make("div", "actions");
+  actions.append(
+    makeButton("link", "Change", () => showGoalForm(true), "Change goal weight"),
+    makeButton("link", "Remove", () => { if (confirm("Remove your goal weight?")) saveGoal(null); }, "Remove goal weight")
+  );
+  $("goal-saved").replaceChildren(
+    labelled("Goal weight: ", `${goal.weight} lb${goalBmi ? ` · BMI ${goalBmi.toFixed(1)}, ${bmiBand(goalBmi).name}` : ""}`), actions
+  );
+}
+
+function saveGoal(goalWeight) {
+  // A new goal starts from today, which is what its progress is measured from.
+  setDoc(bodyRef(auth.currentUser.uid), { goalWeight, goalSetOn: goalWeight && today() }, { merge: true })
+    .catch((err) => alert("Save failed: " + err.message));
+}
+
+$("goal-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!auth.currentUser) return;
+  const goalWeight = optionalNumber("goal-weight");
+  if (goalWeight === goal?.weight) showGoalForm(false);   // same goal, so keep its progress
+  else saveGoal(goalWeight);
 });
 
 function localDate(d) {
