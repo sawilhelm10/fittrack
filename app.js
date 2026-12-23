@@ -310,15 +310,13 @@ function renderHistory() {
       renderHistory();
     })
   );
-  if (oneRepMax(last)) {
-    const best = recordOf(progressOf(type, name), "oneRepMax");
-    box.append(
-      labelled("Estimated one rep max: ", pounds(oneRepMax(last)) + side),
-      record(`Personal record (${best.date}): `, pounds(best.oneRepMax) + side)
-    );
-  }
-  if (historyOf(last) === "Bodyweight") {
-    const best = recordOf(progressOf(type, name), "reps");
+  if (oneRepMax(last)) box.append(labelled("Estimated one rep max: ", pounds(oneRepMax(last)) + side));
+  // A record is something that was really done: the heaviest weight lifted, never the estimate.
+  const days = progressOf(type, name), heaviest = recordOf(days, "weight");
+  if (historyOf(last) !== "Bodyweight") {
+    if (heaviest.weight) box.append(record(`Personal record (${heaviest.date}): `, `${heaviest.weight} lb${side}`));
+  } else {
+    const best = recordOf(days, "reps");
     box.append(record(`Personal record (${best.date}): `, `${best.reps} ${isTimed(last) ? "sec" : "reps"}${side}`));
   }
   box.append(makeButton("link", "See progress", () => openProgress(type, name)), thumbs({ type, exercise: name }));
@@ -334,8 +332,8 @@ function openProgress(type, name) {
   const heaviest = recordOf(days, "weight"), strongest = recordOf(days, "oneRepMax"), most = recordOf(days, "reps");
   const weighted = heaviest.weight && !bodyweight;
   $("progress-records").replaceChildren(...(weighted ? [
-    record(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side),
-    record(`Heaviest set (${heaviest.date}): `, `${heaviest.weight} lb${side}`)
+    record(`Personal record (${heaviest.date}): `, `${heaviest.weight} lb${side}`),
+    labelled(`Best estimated one rep max (${strongest.date}): `, pounds(strongest.oneRepMax) + side)
   ] : [
     record(`${timed ? "Longest hold" : "Most reps in a set"} (${most.date}): `, `${most.reps}${timed ? " sec" : ""}${bodyweight ? side : ""}`),
     ...(heaviest.weight ? [record(`Most added weight (${heaviest.date}): `, `${heaviest.weight} lb`)] : [])
@@ -346,8 +344,8 @@ function openProgress(type, name) {
   const points = weighted ? days.filter((d) => d.oneRepMax) : days;
   if (points.length < 2) $("progress-chart").textContent = "Log this on another day to see a chart.";
   else if (weighted) drawChart($("progress-chart"), points, [
-    { key: "oneRepMax", label: "One rep max", color: INK, circle: true },
-    { key: "weight", label: "Heaviest set", color: "#4a4a4a", circle: true }
+    { key: "oneRepMax", label: "Estimated one rep max", color: INK },
+    { key: "weight", label: "Heaviest weight", color: "#4a4a4a", circle: true }
   ], " lb");
   else drawChart($("progress-chart"), points, [{ key: "reps", label: timed ? "Longest hold" : "Most reps", color: INK, circle: true }], timed ? " sec" : "");
 }
