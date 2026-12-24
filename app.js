@@ -232,6 +232,8 @@ function makeButton(className, text, onclick, label) {
 // Pen-stroke icons, drawn as SVG so they look the same on every phone.
 const icons = {
   thumb: "M7 21H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 11h3m0 10V11l4-8.5a3 3 0 0 1 3 3V9h5.5a2 2 0 0 1 2 2.3l-1.3 8a2 2 0 0 1-2 1.7Z",
+  up: "M12 20V4M5 11l7-7 7 7",
+  down: "M12 4v16M5 13l7 7 7-7",
   swap: "M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"
 };
 function iconButton(name, onclick, label) {
@@ -648,6 +650,21 @@ function setItems(items) {
   renderWorkout();
 }
 
+// Moves an exercise one place up (step -1) or down (step 1).
+function moveItem(items, i, step) {
+  const to = i + step;
+  const arrow = (n) => $("workout-items").children[n].querySelector(step < 0 ? ".move-up" : ".move-down");
+  const before = arrow(i).getBoundingClientRect().top;
+  [items[i], items[to]] = [items[to], items[i]];
+  if (openItem === i) openItem = to;
+  else if (openItem === to) openItem = i;
+  storeItems(items);
+  renderWorkout();
+  // Scroll along with it, so the arrow stays under your finger for another tap.
+  window.scrollBy(0, arrow(to).getBoundingClientRect().top - before);
+  arrow(to).focus({ preventScroll: true });
+}
+
 function renderWorkout() {
   const items = getItems();
   const cardio = !!editing && !editing.items;
@@ -677,12 +694,21 @@ function renderWorkout() {
       makeButton("link", open ? "Done" : "Edit", () => { openItem = open ? null : i; renderWorkout(); }, `${open ? "Finish editing" : "Edit"} ${x.exercise}`),
       makeButton("del", "✕", () => setItems(items.filter((_, j) => j !== i)), `Remove ${x.exercise}`)
     );
+    // The set circles, with the arrows for reordering beside them.
+    const track = make("div", "track"), ticks = make("div", "ticks");
     // With the sets open, their rows have the same circles.
-    if (!editing && !open) {
-      const ticks = make("div", "ticks");
-      ticks.append(...x.setList.map((set, n) => tickButton(set, n, () => { storeItems(items); showTotal(); })));
-      li.append(ticks);
+    if (!editing && !open) ticks.append(...x.setList.map((set, n) => tickButton(set, n, () => { storeItems(items); showTotal(); })));
+    track.append(ticks);
+    if (items.length > 1) {
+      const up = iconButton("up", () => moveItem(items, i, -1), `Move ${x.exercise} up`);
+      const down = iconButton("down", () => moveItem(items, i, 1), `Move ${x.exercise} down`);
+      up.classList.add("move-up");
+      down.classList.add("move-down");
+      up.style.visibility = i > 0 ? "" : "hidden";   // hidden but still taking up space, so the rows line up
+      down.style.visibility = i < items.length - 1 ? "" : "hidden";
+      track.append(up, down);
     }
+    li.append(track);
     const tools = make("div", "tools");
     tools.append(difficultyPicker(x.difficulty, (level) => {
       if (level) x.difficulty = level; else delete x.difficulty;
