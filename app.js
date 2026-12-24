@@ -31,11 +31,13 @@ let unsubscribeLifts = null;
 let unsubscribeWeights = null;
 let unsubscribeBody = null;
 let unsubscribeRatings = null;
+let unsubscribeRoutines = null;
 let workouts = [];                // everything logged, newest first
 let weights = [];                 // body weight entries, oldest first, one per date
 let height = null;                // in inches; null until this user has entered it
 let goal = null;                  // goal weight: { weight, setOn }; null until this user has set one
 let ratings = {};                 // this user's thumbs: exercise key -> 1 (up) or -1 (down)
+let routines = [];                // saved routines: { id, name, exercises }, sorted by name
 let liftList = readLiftList();    // the exercises to pick from; the built-in ones until Firestore's arrive
 
 // ---------- Auth ----------
@@ -48,9 +50,12 @@ onAuthStateChanged(auth, (user) => {
   if (unsubscribeWeights) { unsubscribeWeights(); unsubscribeWeights = null; }
   if (unsubscribeBody) { unsubscribeBody(); unsubscribeBody = null; }
   if (unsubscribeRatings) { unsubscribeRatings(); unsubscribeRatings = null; }
+  if (unsubscribeRoutines) { unsubscribeRoutines(); unsubscribeRoutines = null; }
   syncState = {};
   ratings = {};
-  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startBodySync(user.uid); startRatingSync(user.uid); }
+  routines = [];
+  renderRoutines();
+  if (user) { startSync(user.uid); startLiftSync(); startWeightSync(user.uid); startBodySync(user.uid); startRatingSync(user.uid); startRoutineSync(user.uid); }
   else { workouts = []; weights = []; height = null; goal = null; editing = null; shown = PAGE; $("sync-status").textContent = "signed out"; }
   updateTimer();
 });
@@ -91,7 +96,7 @@ function startSync(uid) {
   });
 }
 
-// Workouts, body weight, height and goal, and ratings sync separately, so "synced" has to mean all of them are.
+// Workouts, body weight, height and goal, ratings and routines sync separately, so "synced" has to mean all of them are.
 let syncState = {};
 function showSync(name, state) {
   syncState[name] = state;
@@ -151,6 +156,14 @@ function historyOf(x) {
 }
 // Holds like a plank are timed: the "reps" of each set are seconds.
 const isTimed = (x) => x.timed ?? (x.type === "Bodyweight" && liftList.timedHolds.includes(exerciseOf(x)));
+
+// The muscle group an exercise trains. Lifts remember the one they were picked from; the rest are looked up.
+function muscleOf(x) {
+  if (x.type === "Lift" && x.muscleGroup) return x.muscleGroup;
+  const groups = { Kettlebell: liftList.kettlebellGroups, Bodyweight: liftList.bodyweightGroups }[x.type] ?? liftList.groups;
+  const name = exerciseOf(x)?.toLowerCase();
+  return Object.keys(groups).find((g) => groups[g].some((n) => n.toLowerCase() === name)) ?? "Other";
+}
 
 // Every exercise has a list of sets, each { reps, weight }. Older ones stored one sets/reps/weight
 // for the whole exercise, so spell those out as a list too. In the current workout, a set that's been
@@ -361,6 +374,7 @@ function tickButton(set, i, onChange) {
     if (set.done) delete set.done; else set.done = true;
     show();
     onChange?.();
+    if (set.done) startClockOnFirstCheck();
   }, `Set ${i + 1} done`);
   const show = () => {
     button.setAttribute("aria-pressed", !!set.done);
@@ -368,6 +382,13 @@ function tickButton(set, i, onChange) {
   };
   show();
   return button;
+}
+// Checking off the workout's first set starts its clock, in case Start was forgotten. Only the first, so
+// a clock that was discarded stays off, and only for today, not when writing down an earlier workout.
+function startClockOnFirstCheck() {
+  if (editing || timerStart() || $("date").value !== today()) return;
+  const sets = [...getBuffer().flatMap((x) => x.setList), ...formSets];
+  if (sets.filter((s) => s.done).length === 1) startClock();
 }
 const withoutTicks = (sets) => sets.map(({ done, ...set }) => set);
 
@@ -422,10 +443,11 @@ function renderSets(box, sets, x, onChange) {
   }), makeButton("link", "+ Add set", () => { sets.push(...withoutTicks([sets.at(-1) ?? { reps: 8, weight: null }])); redraw(); }));
 }
 
-// 3 sets of 8 (or 30 seconds for holds), starting from last time's weights.
-function startingSets(type, exercise) {
+// Sets with last time's weights. They're 3 sets of 8 (or 30 seconds for holds), unless told each set's reps.
+const usualReps = (x) => (isTimed(x) ? 30 : 8);
+function startingSets(type, exercise, reps = Array(3).fill(usualReps({ type, exercise }))) {
   const last = exercise ? setsOf(lastLift(type, exercise) ?? {}) : [];
-  return [0, 1, 2].map((i) => ({ reps: isTimed({ type, exercise }) ? 30 : 8, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
+  return reps.map((n, i) => ({ reps: n, weight: (last[i] ?? last.at(-1))?.weight ?? null }));
 }
 let formSets = [], formDifficulty;
 function resetFormSets() {
@@ -505,6 +527,63 @@ function thumbs(x) {
   return box;
 }
 
+// ---------- Routines ----------
+// Named workouts to load again, each one a document in users/{uid}/routines. A routine keeps its
+// exercises, their order and the reps of each set. The weights aren't kept; they come from last time.
+const routinesRef = (uid) => collection(db, "users", uid, "routines");
+
+function startRoutineSync(uid) {
+  unsubscribeRoutines = onSnapshot(routinesRef(uid), { includeMetadataChanges: true }, (snap) => {
+    routines = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    renderRoutines();
+    showSync("routines", snap.metadata);
+  }, (err) => {
+    showSync("routines", { failed: true });
+    console.error(err);
+  });
+}
+
+function renderRoutines() {
+  $("routines").hidden = !routines.length || !isStrength($("type").value);
+  $("routine-list").replaceChildren(...routines.map((r) => {
+    const li = make("li"), n = r.exercises.length;
+    li.append(
+      makeButton("secondary", `${r.name} · ${n} exercise${n === 1 ? "" : "s"}`, () => loadRoutine(r)),
+      makeButton("del", "✕", () => {
+        if (!confirm(`Delete your routine "${r.name}"? Workouts you've logged with it stay.`)) return;
+        deleteDoc(doc(routinesRef(auth.currentUser.uid), r.id)).catch((err) => alert("Delete failed: " + err.message));
+      }, `Delete routine ${r.name}`)
+    );
+    return li;
+  }));
+}
+
+function loadRoutine(r) {
+  addToWorkout(r.exercises.map(({ reps, ...x }) =>
+    copyExercise({ ...x, setList: startingSets(x.type, x.exercise, reps.length ? reps : undefined) })));
+}
+
+// Using a name that's taken replaces that routine, which is how one gets updated.
+function saveRoutine(items, button) {
+  const name = prompt("Name this routine:")?.trim().slice(0, 40);
+  if (!name) return;
+  const same = routines.find((r) => r.name.toLowerCase() === name.toLowerCase());
+  if (same && !confirm(`Replace your routine "${same.name}" with these exercises?`)) return;
+  const entry = {
+    name,
+    exercises: items.map((x) => ({
+      type: x.type, exercise: exerciseOf(x), ...(x.muscleGroup && { muscleGroup: x.muscleGroup }),
+      reps: setsOf(x).map((s) => (s.reps >= 1 ? s.reps : usualReps(x)))
+    }))
+  };
+  // Not awaited, for the same reason as saveWorkout.
+  const ref = routinesRef(auth.currentUser.uid);
+  (same ? setDoc(doc(ref, same.id), entry) : addDoc(ref, entry)).catch((err) => alert("Save failed: " + err.message));
+  button.textContent = `Saved as "${name}"`;
+}
+$("save-routine").addEventListener("click", () => saveRoutine(getBuffer(), $("save-routine")));
+
 // ---------- Suggested workouts ----------
 $("split").append(...Object.keys(splits).map((name) => new Option(name, name)));
 $("split-count").append(...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => new Option(`${n} exercises`, n)));
@@ -560,6 +639,7 @@ function updateTypeFields() {
   $("lift-fields").hidden = $("lift-fields").disabled = !strength;
   $("form-feel").hidden = !strength;
   $("suggest").hidden = !strength;
+  renderRoutines();
   $("other-fields").hidden = $("other-fields").disabled = strength || weight;
   $("submit").textContent = strength ? "Add to workout" : weight ? "Log weight" : "Log workout";
   renderExercises();
@@ -601,10 +681,11 @@ function showElapsed() {
   $("timer-clock").textContent = clockText(start ? Math.max(0, Math.floor((Date.now() - start) / 1000)) : 0);
 }
 
-$("timer-start").addEventListener("click", () => {
+function startClock() {
   localStorage.setItem(timerKey(), Date.now());
   updateTimer();
-});
+}
+$("timer-start").addEventListener("click", startClock);
 $("timer-discard").addEventListener("click", () => {
   if (!confirm("Discard this workout's time?")) return;
   localStorage.removeItem(timerKey());
@@ -675,6 +756,8 @@ function renderWorkout() {
   $("workout-form").hidden = cardio;
   $("workout-items").hidden = cardio;
   $("finish").textContent = editing ? "Save changes" : "Finish and save workout";
+  $("save-routine").hidden = !!editing || !items.length;
+  $("save-routine").textContent = "Save as a routine";
   const showTotal = () => {
     const sets = items.flatMap((x) => x.setList);
     $("workout-total").replaceChildren(
@@ -785,10 +868,13 @@ $("finish").addEventListener("click", () => {
 
 // ---------- Repeat and edit saved workouts ----------
 function repeatWorkout(w) {
+  // Last time's notes and difficulty were about that day, so they're left behind.
+  addToWorkout(exercisesOf(w).filter((x) => exerciseOf(x)).map((x) => ({ ...copyExercise(x), notes: "", difficulty: undefined })).map(copyExercise));
+}
+// Puts a whole list of exercises in the current workout.
+function addToWorkout(items) {
   if (editing) { alert("Save or cancel your edits first."); return; }
   const current = getBuffer();
-  // Last time's notes and difficulty were about that day, so they're left behind.
-  const items = exercisesOf(w).filter((x) => exerciseOf(x)).map((x) => ({ ...copyExercise(x), notes: "", difficulty: undefined })).map(copyExercise);
   if (current.length && !confirm(`Add these to the ${current.length} already in your current workout?`)) return;
   setItems([...current, ...items]);
   $("workout").scrollIntoView({ behavior: "smooth" });
@@ -901,6 +987,10 @@ function render(uid) {
     const actions = make("div", "actions");
     if (exercises.some((x) => exerciseOf(x))) actions.append(makeButton("link", "Do this again", () => repeatWorkout(w)));
     actions.append(makeButton("link", "Edit", () => startEdit(w)));
+    if (w.exercises?.length) {
+      const save = makeButton("link", "Save as a routine", () => saveRoutine(w.exercises, save));
+      actions.append(save);
+    }
     main.append(actions);
     li.append(main, makeButton("del", "✕", () => {
       if (!confirm("Delete this workout?")) return;
@@ -916,7 +1006,7 @@ function render(uid) {
 }
 
 function renderSummary() {
-  const weekAgo = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const weekAgo = localDate(new Date(Date.now() - 6 * 864e5));
   const recent = workouts.filter((w) => w.date >= weekAgo);
   const mins = recent.reduce((a, w) => a + (w.duration || 0), 0);
   const miles = recent.reduce((a, w) => a + (w.distance || 0), 0);
@@ -929,7 +1019,22 @@ function renderSummary() {
   $("summary").replaceChildren(labelled("Last 7 days: ", [
     `${count} workout${count === 1 ? "" : "s"}`, `${mins} min`, miles && `${miles.toFixed(1)} mi`,
     `${pounds(workoutWeight(recent.flatMap(exercisesOf)))} lifted`
-  ].filter(Boolean).join(" · ")));
+  ].filter(Boolean).join(" · ")), ...muscleSets(recent.flatMap(exercisesOf)));
+}
+
+// How many sets each muscle group got, most first, so the ones being missed are at the end.
+function muscleSets(exercises) {
+  const counts = new Map(Object.keys(liftList.groups).map((group) => [group, 0]));
+  for (const x of exercises) counts.set(muscleOf(x), (counts.get(muscleOf(x)) ?? 0) + setsOf(x).length);
+  if (![...counts.values()].some(Boolean)) return [];
+  const list = make("ul");
+  list.id = "muscle-sets";
+  list.append(...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([group, n]) => {
+    const li = make("li", n ? "" : "none");
+    li.append(make("span", "", group), make("strong", "", n));
+    return li;
+  }));
+  return [make("h2", "", "Sets per muscle group"), list];
 }
 
 // ---------- Body weight ----------

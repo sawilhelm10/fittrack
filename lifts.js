@@ -89,8 +89,9 @@ export const perSide = {
   ]
 };
 
-// The rest is for suggested workouts. Kettlebell and Bodyweight menus have no muscle groups, so these
-// say what each exercise trains. One that isn't listed here is never suggested.
+// Kettlebell and Bodyweight menus have no muscle groups, so these say what each exercise trains, for
+// suggested workouts and the weekly sets. One that isn't listed here is never suggested, and its sets
+// count as "Other".
 // "kettlebellGroups" and "bodyweightGroups" in shared/lifts.
 export const kettlebellGroups = {
   "Chest": ["Floor press"],
@@ -118,6 +119,7 @@ export const bodyweightGroups = {
   ]
 };
 
+// The rest is only for suggested workouts.
 // The big lifts a suggested workout starts with. "mainLifts" in shared/lifts.
 export const mainLifts = {
   Lift: [

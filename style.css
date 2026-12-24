@@ -90,6 +90,12 @@ button.icon { padding: 9px; min-width: 44px; line-height: 0; }
 .card .record, dialog .record { display: inline-block; padding: 0 10px; border: 2px solid var(--red); border-radius: 48% 52% 45% 55% / 60% 45% 55% 40%; transform: rotate(-1deg); }
 h2 { font-size: .85rem; margin: 0; color: var(--text); letter-spacing: .08em; text-transform: uppercase; }
 #suggest .row { margin: 4px 0 12px; }
+#routine-list li { margin-top: 8px; }
+/* Sets per muscle group, most first, reading down the left column and then the right */
+#summary h2 { margin-top: 12px; }
+#muscle-sets { columns: 2; column-gap: 28px; margin-top: 4px; }
+#muscle-sets li { justify-content: space-between; break-inside: avoid; border-bottom: 1px solid var(--line); }
+#muscle-sets .none strong { color: var(--red); }
 .timer-row { display: flex; align-items: center; gap: 10px; }
 .timer-row span { flex: 1; }
 .timer-row strong { font-size: 1.6rem; margin-left: 6px; }
@@ -137,7 +143,7 @@ button.try { width: auto; margin-left: 10px; padding: 4px 12px; font-size: 1.1re
 #workout-total { margin: 10px 0; }
 #workout-items .sets { flex-basis: 100%; }
 #edit-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-#edit-cancel { margin-top: 8px; }
+#edit-cancel, #save-routine { margin-top: 8px; }
 dialog { width: calc(100% - 24px); max-width: 560px; border: 2px solid var(--text); padding: 16px; background: var(--paper); color: var(--muted); line-height: 1.6; }
 dialog::backdrop { background: #1e1a10a0; }
 dialog details { margin: 10px 0 14px; }
@@ -166,6 +172,6 @@ li .main { flex: 1; min-width: 0; }
 .meta { color: var(--muted); font-size: .85rem; margin-top: 3px; }
 #list .meta { font: 1.05rem var(--hand); }
 li .detail { display: block; background: none; border: 0; color: var(--text); padding: 6px 0; min-height: 36px; font-size: 1.1rem; line-height: 1.25; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.actions { display: flex; gap: 18px; margin-top: 4px; }
+.actions { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 4px; }
 .actions .link { padding: 4px 0; }
 .error { color: var(--red); min-height: 1.2em; margin: 0; }

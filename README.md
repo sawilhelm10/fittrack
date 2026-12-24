@@ -13,10 +13,10 @@
    - `perSide` (*map* of `Lift`, `Kettlebell` and `Bodyweight` *arrays*): exercises done one arm or leg at a time
    - `timedHolds` (*array*): bodyweight exercises measured in seconds
    - `sharedHistory` (*array*): exercises that share one history between Lift and Bodyweight
+   - `kettlebellGroups`, `bodyweightGroups` (*maps* like `groups`): what each of those exercises trains. One
+     that isn't in here still shows in the menus, but is never suggested, and its weekly sets count as "Other"
 
    These are only for suggested workouts:
-   - `kettlebellGroups`, `bodyweightGroups` (*maps* like `groups`): what each of those exercises trains. One
-     that isn't in here still shows in the menus, but is never suggested
    - `mainLifts` (*map* like `perSide`): the big lifts a suggested workout starts with
    - `pullShoulders` (*array*): lifts under Shoulders that go with pull workouts instead of push
 
