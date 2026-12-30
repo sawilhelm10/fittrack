@@ -221,8 +221,7 @@ function liftText(x) {
 }
 
 // "Bench press · 3 × 8 @ 135 lb · 3,240 lb total"
-function exerciseLine(x) {
-  const total = totalWeight(x);
+function exerciseLine(x, total = totalWeight(x)) {
   const line = [exerciseOf(x), liftText(x), total && `${pounds(total)} total`,
     x.difficulty && `felt ${x.difficulty.toLowerCase()}`].filter(Boolean).join(" · ");
   return x.notes ? `${line} — ${x.notes}` : line;
@@ -758,18 +757,23 @@ function renderWorkout() {
   $("finish").textContent = editing ? "Save changes" : "Finish and save workout";
   $("save-routine").hidden = !!editing || !items.length;
   $("save-routine").textContent = "Save as a routine";
+  // In the current workout, weight only counts once its set is checked off. Every set of a saved one was done.
+  const lifted = (x) => totalWeight(editing ? x : { ...x, setList: x.setList.filter((s) => s.done) });
   const showTotal = () => {
     const sets = items.flatMap((x) => x.setList);
+    const total = items.reduce((sum, x) => sum + lifted(x), 0);
     $("workout-total").replaceChildren(
       ...(!editing && sets.length ? [labelled("Sets done ", `${sets.filter((s) => s.done).length} of ${sets.length}`)] : []),
-      ...(workoutWeight(items) ? [labelled("Total weight ", pounds(workoutWeight(items)))] : [])   // none for only push-ups
+      ...(workoutWeight(items) ? [labelled("Total weight ", pounds(total))] : [])   // left out if no set has any, like only push-ups
     );
     $("workout-total").hidden = !$("workout-total").children.length;
   };
   showTotal();
   $("workout-items").replaceChildren(...items.map((x, i) => {
     const li = make("li");
-    const text = make("div", "main", exerciseLine(x));
+    const text = make("div", "main");
+    const showLine = () => { text.textContent = exerciseLine(x, lifted(x)); };
+    showLine();
     const open = openItem === i;
     li.append(
       text,
@@ -780,7 +784,7 @@ function renderWorkout() {
     // The set circles, with the arrows for reordering beside them.
     const track = make("div", "track"), ticks = make("div", "ticks");
     // With the sets open, their rows have the same circles.
-    if (!editing && !open) ticks.append(...x.setList.map((set, n) => tickButton(set, n, () => { storeItems(items); showTotal(); })));
+    if (!editing && !open) ticks.append(...x.setList.map((set, n) => tickButton(set, n, () => { storeItems(items); showLine(); showTotal(); })));
     track.append(ticks);
     if (items.length > 1) {
       const up = iconButton("up", () => moveItem(items, i, -1), `Move ${x.exercise} up`);
@@ -805,7 +809,7 @@ function renderWorkout() {
     li.append(tools);
     if (open) {
       const box = make("div", "sets");
-      renderSets(box, x.setList, x, () => { storeItems(items); text.textContent = exerciseLine(x); showTotal(); });
+      renderSets(box, x.setList, x, () => { storeItems(items); showLine(); showTotal(); });
       li.append(box);
     }
     return li;
